@@ -1,0 +1,133 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile with biometrics and preferences",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique user identifier matching auth UID" },
+        "name": { "type": "string", "maxLength": 100, "description": "Full name of the user" },
+        "email": { "type": "string", "format": "email", "maxLength": 150, "description": "Email address" },
+        "role": { "type": "string", "enum": ["user", "admin"], "description": "System role" },
+        "age": { "type": "number", "description": "Age in years" },
+        "height": { "type": "number", "description": "Height in cm" },
+        "weight": { "type": "number", "description": "Weight in kg" },
+        "familyHistory": { "type": "boolean", "description": "First-degree family history of diabetes" },
+        "physicalActivity": { "type": "string", "enum": ["sedentary", "light", "moderate", "active"], "description": "Physical activity routine" },
+        "smokingStatus": { "type": "string", "enum": ["never", "former", "current"], "description": "Smoking history" },
+        "preferredLanguage": { "type": "string", "enum": ["en", "ar"], "description": "Preferred interface language" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Account creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Account last update timestamp" }
+      },
+      "required": ["id", "name", "email", "role", "age", "height", "weight", "preferredLanguage"]
+    },
+    "Reading": {
+      "title": "Reading",
+      "description": "A single blood glucose measurement and contextual vitals",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Reading identifier" },
+        "userId": { "type": "string", "description": "Owner user UID" },
+        "glucoseValue": { "type": "number", "description": "Normalized blood glucose value in mg/dL" },
+        "displayUnit": { "type": "string", "enum": ["mg/dL", "mmol/L"], "description": "Selected unit for display" },
+        "measurementTiming": { "type": "string", "enum": ["fasting", "before_meal", "after_meal", "bedtime", "random"], "description": "Timing context" },
+        "recordedAt": { "type": "string", "format": "date-time", "description": "When reading was recorded" },
+        "weight": { "type": "number", "description": "Weight at time of reading" },
+        "sleepHours": { "type": "number", "description": "Hours of sleep" },
+        "stressLevel": { "type": "string", "enum": ["low", "moderate", "high"], "description": "Subjective stress level" },
+        "notes": { "type": "string", "maxLength": 500, "description": "Clinical or dietary notes" },
+        "interpretation": { "type": "object", "description": "Algorithmic interpretation result" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["id", "userId", "glucoseValue", "displayUnit", "measurementTiming", "recordedAt", "interpretation"]
+    },
+    "RiskAssessment": {
+      "title": "RiskAssessment",
+      "description": "Machine learning diabetes risk stratification record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Assessment identifier" },
+        "userId": { "type": "string", "description": "Patient user UID" },
+        "modelVersion": { "type": "string", "maxLength": 100, "description": "Model version string" },
+        "predictionMode": { "type": "string", "enum": ["trained_model", "demonstration"], "description": "Execution mode" },
+        "probability": { "type": "number", "description": "Calculated risk probability between 0 and 1" },
+        "riskCategory": { "type": "string", "enum": ["low", "moderate", "high"], "description": "Risk stratification category" },
+        "assessmentTimestamp": { "type": "string", "format": "date-time", "description": "Timestamp of evaluation" },
+        "featuresUsed": { "type": "object", "description": "Features submitted to the model" },
+        "factorsExplanation": { "type": "array", "description": "List of primary contributing factor explanations" },
+        "recommendations": { "type": "array", "description": "Lifestyle recommendations" },
+        "disclaimer": { "type": "string", "maxLength": 500, "description": "Non-diagnostic disclaimer" }
+      },
+      "required": ["id", "userId", "probability", "riskCategory", "assessmentTimestamp"]
+    },
+    "Article": {
+      "title": "Article",
+      "description": "Evidence-based educational health article",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Article identifier" },
+        "titleEn": { "type": "string", "maxLength": 200, "description": "English title" },
+        "titleAr": { "type": "string", "maxLength": 200, "description": "Arabic title" },
+        "category": { "type": "string", "description": "Article category" },
+        "summaryEn": { "type": "string", "maxLength": 500, "description": "English summary" },
+        "summaryAr": { "type": "string", "maxLength": 500, "description": "Arabic summary" },
+        "contentEn": { "type": "string", "description": "Full English content" },
+        "contentAr": { "type": "string", "description": "Full Arabic content" },
+        "author": { "type": "string", "maxLength": 150, "description": "Author or panel" },
+        "sourceAttribution": { "type": "string", "maxLength": 250, "description": "Scientific reference citation" },
+        "readTimeMinutes": { "type": "number", "description": "Estimated reading time" },
+        "publishedStatus": { "type": "string", "enum": ["published", "draft"], "description": "Publish status" }
+      },
+      "required": ["id", "titleEn", "titleAr", "category", "contentEn", "contentAr"]
+    },
+    "DailyTip": {
+      "title": "DailyTip",
+      "description": "Daily metabolic health tip",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Tip identifier" },
+        "contentEn": { "type": "string", "maxLength": 500, "description": "English tip text" },
+        "contentAr": { "type": "string", "maxLength": 500, "description": "Arabic tip text" },
+        "category": { "type": "string", "description": "Tip category" },
+        "activeStatus": { "type": "boolean", "description": "Whether the tip is active" }
+      },
+      "required": ["id", "contentEn", "contentAr"]
+    },
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "System-wide parameters such as emergency hotline",
+      "type": "object",
+      "properties": {
+        "emergencyHotline": { "type": "string", "maxLength": 100, "description": "Configured local ambulance hotline" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Timestamp" }
+      },
+      "required": ["emergencyHotline"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "User profile documents keyed by Firebase Auth UID"
+    },
+    "/users/{userId}/readings/{readingId}": {
+      "schema": "Reading",
+      "description": "Subcollection of blood glucose logs belonging to the user"
+    },
+    "/users/{userId}/riskAssessments/{assessmentId}": {
+      "schema": "RiskAssessment",
+      "description": "Subcollection of machine learning risk assessment evaluations"
+    },
+    "/articles/{articleId}": {
+      "schema": "Article",
+      "description": "Public health education articles"
+    },
+    "/dailyTips/{tipId}": {
+      "schema": "DailyTip",
+      "description": "Daily metabolic health tips"
+    },
+    "/systemConfig/{configId}": {
+      "schema": "SystemConfig",
+      "description": "Global system configuration parameters"
+    }
+  }
+}

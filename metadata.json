@@ -1,0 +1,6 @@
+{
+  "name": "Intelligent Diabetes Detection and Lifestyle Management Assistant",
+  "description": "Final Year Project platform for intelligent diabetes risk estimation using machine learning, blood glucose tracking, meal planning, and bilingual health assistance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

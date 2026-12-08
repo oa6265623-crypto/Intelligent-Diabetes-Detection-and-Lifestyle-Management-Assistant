@@ -1,0 +1,119 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Catch-all Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'oa6265623@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidUser(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.email is string && data.email.size() <= 150 &&
+             data.role in ['user', 'admin'] &&
+             data.age is number && data.age >= 10 && data.age <= 120 &&
+             data.height is number && data.height >= 50 && data.height <= 260 &&
+             data.weight is number && data.weight >= 20 && data.weight <= 350 &&
+             data.preferredLanguage in ['en', 'ar'];
+    }
+
+    function isValidReading(data) {
+      return data.glucoseValue is number && data.glucoseValue >= 20 && data.glucoseValue <= 700 &&
+             data.displayUnit in ['mg/dL', 'mmol/L'] &&
+             data.measurementTiming in ['fasting', 'before_meal', 'after_meal', 'bedtime', 'random'] &&
+             data.userId == request.auth.uid;
+    }
+
+    function isValidRisk(data) {
+      return data.probability is number && data.probability >= 0.0 && data.probability <= 1.0 &&
+             data.riskCategory in ['low', 'moderate', 'high'] &&
+             data.userId == request.auth.uid;
+    }
+
+    // Test connection document for initial boot verification
+    match /test/{testId} {
+      allow read: if true;
+    }
+
+    // Admin directory
+    match /admins/{adminId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin() && isValidId(adminId);
+    }
+
+    // User Profile
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) && isValidUser(incoming()) && 
+                    (incoming().role == 'user' || isAdmin()) && isValidId(userId);
+      allow update: if (isOwner(userId) || isAdmin()) && isValidUser(incoming()) &&
+                    (incoming().role == existing().role || isAdmin()) && isValidId(userId);
+      allow delete: if isOwner(userId) || isAdmin();
+
+      // Nested Readings subcollection
+      match /readings/{readingId} {
+        allow get: if isOwner(userId) || isAdmin();
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId) && isValidReading(incoming()) && isValidId(readingId);
+        allow update: if (isOwner(userId) || isAdmin()) && isValidReading(incoming()) && isValidId(readingId);
+        allow delete: if isOwner(userId) || isAdmin();
+      }
+
+      // Nested Risk Assessments subcollection
+      match /riskAssessments/{assessmentId} {
+        allow get: if isOwner(userId) || isAdmin();
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isOwner(userId) && isValidRisk(incoming()) && isValidId(assessmentId);
+        allow update: if (isOwner(userId) || isAdmin()) && isValidRisk(incoming()) && isValidId(assessmentId);
+        allow delete: if isOwner(userId) || isAdmin();
+      }
+    }
+
+    // Public educational articles
+    match /articles/{articleId} {
+      allow read: if true;
+      allow write: if isAdmin() && isValidId(articleId);
+    }
+
+    // Public daily tips
+    match /dailyTips/{tipId} {
+      allow read: if true;
+      allow write: if isAdmin() && isValidId(tipId);
+    }
+
+    // System configurations
+    match /systemConfig/{configId} {
+      allow read: if true;
+      allow write: if isAdmin() && isValidId(configId);
+    }
+  }
+}
