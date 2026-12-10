@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useHealthData } from '../contexts/HealthDataContext';
-import { generateGlucoseReportPDF } from '../services/pdfExport';
+import { generateGlucoseReportPDF, generateGlucoseReportPDFBase64 } from '../services/pdfExport';
 import { convertGlucose } from '../services/glucoseAnalysis';
 import { Reading, MeasurementTiming, ReadingCategory } from '../types';
 import { DisclaimerBanner } from '../components/DisclaimerBanner';
@@ -25,7 +25,9 @@ import {
   Mail,
   Send,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  Paperclip,
+  Upload
 } from 'lucide-react';
 import { EmailService } from '../services/emailService';
 
@@ -51,12 +53,48 @@ export const HistoryPage: React.FC = () => {
   const [showEmailModal, setShowEmailModal] = useState<boolean>(false);
   const [emailRecipient, setEmailRecipient] = useState<string>(user?.email || '');
   const [emailNotes, setEmailNotes] = useState<string>('');
+  const [attachGeneratedPdf, setAttachGeneratedPdf] = useState<boolean>(true);
+  const [uploadedAttachment, setUploadedAttachment] = useState<{
+    filename: string;
+    contentBase64: string;
+    contentType: string;
+    sizeKb: number;
+  } | null>(null);
   const [isSendingEmail, setIsSendingEmail] = useState<boolean>(false);
   const [emailResult, setEmailResult] = useState<{ success: boolean; message: string } | null>(null);
 
   useEffect(() => {
     setEmailRecipient(user?.email || '');
   }, [user?.email]);
+
+  const handleReportFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      setEmailResult({
+        success: false,
+        message: isRtl ? 'حجم الملف يتجاوز 4 ميجابايت. يرجى اختيار ملف أصغر.' : 'File size exceeds 4 MB limit.'
+      });
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      if (base64) {
+        setUploadedAttachment({
+          filename: file.name,
+          contentBase64: base64,
+          contentType: file.type || 'application/octet-stream',
+          sizeKb: Math.max(1, Math.round(file.size / 1024))
+        });
+        setEmailResult(null);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   // Filtered & sorted readings
   const filteredReadings = useMemo(() => {
@@ -148,11 +186,10 @@ export const HistoryPage: React.FC = () => {
               setEmailResult(null);
               setShowEmailModal(true);
             }}
-            disabled={filteredReadings.length === 0}
-            className="px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-2 disabled:opacity-50"
+            className="px-4 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-2"
           >
             <Mail className="w-4 h-4" />
-            <span>{isRtl ? 'إرسال التقرير بالبريد' : 'Email Report'}</span>
+            <span>{isRtl ? 'إرسال / رفع تقرير بالبريد' : 'Email / Attach Report'}</span>
           </button>
 
           <button
@@ -451,11 +488,11 @@ export const HistoryPage: React.FC = () => {
                 <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
                   <Mail className="w-5 h-5 text-white" />
                 </div>
-                <div>
-                  <h3 className="font-bold text-base leading-tight">
+                <div className="flex flex-col gap-0.5 text-start">
+                  <h3 className="font-bold text-base leading-snug">
                     {isRtl ? 'إرسال التقرير الطبي عبر البريد' : 'Email Clinical Report'}
                   </h3>
-                  <p className="text-white/80 text-xs">
+                  <p className="text-white/85 text-xs leading-snug">
                     {isRtl ? 'إرسال ملخص السجلات الحيوية إلى طبيبك أو بريدك' : 'Send glycemic summary to doctor or your inbox'}
                   </p>
                 </div>
@@ -538,6 +575,54 @@ export const HistoryPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* PDF Auto-Attachment & Custom Report Upload */}
+              <div className="space-y-2.5 p-3.5 bg-slate-50 border border-slate-200 rounded-2xl">
+                <label className="flex items-center gap-2.5 text-xs font-semibold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={attachGeneratedPdf && filteredReadings.length > 0}
+                    disabled={filteredReadings.length === 0}
+                    onChange={(e) => setAttachGeneratedPdf(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                  />
+                  <span className="flex items-center gap-1.5">
+                    <Paperclip className="w-3.5 h-3.5 text-teal-600" />
+                    {isRtl
+                      ? 'إرفاق التقرير الطبي بصيغة PDF تلقائياً مع البريد'
+                      : 'Automatically attach generated clinical PDF report'}
+                  </span>
+                </label>
+
+                <div className="pt-1 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 rounded-xl text-[11px] font-bold cursor-pointer transition">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{isRtl ? 'رفع ملف تقرير إضافي (PDF / CSV / صورة)' : 'Upload extra report file (PDF/CSV/Image)'}</span>
+                    <input
+                      type="file"
+                      accept=".pdf,.csv,.txt,.png,.jpg,.jpeg"
+                      onChange={handleReportFileSelect}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {uploadedAttachment && (
+                    <div className="flex items-center gap-1.5 px-2.5 py-1 bg-teal-50 border border-teal-200 rounded-lg text-[11px] text-teal-800 font-semibold max-w-full">
+                      <Paperclip className="w-3 h-3 shrink-0" />
+                      <span className="truncate max-w-[180px]">{uploadedAttachment.filename}</span>
+                      <span className="text-teal-600">({uploadedAttachment.sizeKb} KB)</span>
+                      <button
+                        type="button"
+                        onClick={() => setUploadedAttachment(null)}
+                        className="p-0.5 hover:bg-teal-100 rounded text-teal-700"
+                        title={isRtl ? 'إزالة الملف' : 'Remove file'}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
               {/* Notes Input */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-slate-700">
@@ -555,8 +640,8 @@ export const HistoryPage: React.FC = () => {
               <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-800 leading-relaxed">
                 <strong>{isRtl ? 'تنبيه سريري:' : 'Clinical Notice:'}</strong>{' '}
                 {isRtl
-                  ? 'سيتم إرسال تقرير بصري منظم يتضمن ملخص المؤشرات وتنبيهات السلامة إلى البريد المحدد مباشرة عبر خادم Gmail الرسمي.'
-                  : 'A formatted summary containing glycemic indices and medical disclaimers will be delivered directly via official Gmail SMTP.'}
+                  ? 'سيتم إرسال تقرير بصري منظم يتضمن جدول أحدث القراءات والملف المرفق (PDF) مباشرة عبر خادم Gmail الرسمي.'
+                  : 'A formatted summary containing recent readings and attached PDF report will be delivered directly via official Gmail SMTP.'}
               </div>
             </div>
 
@@ -576,31 +661,53 @@ export const HistoryPage: React.FC = () => {
                   setIsSendingEmail(true);
                   setEmailResult(null);
                   try {
-                    const avgMgDl = filteredReadings.length > 0 
+                    const avgMgDl = filteredReadings.length > 0
                       ? Math.round(filteredReadings.reduce((acc, r) => acc + r.glucoseValue, 0) / filteredReadings.length)
                       : 0;
                     const inRangeCount = filteredReadings.filter(r => r.interpretation.category === 'normal').length;
-                    const inRangePercent = filteredReadings.length > 0 
-                      ? Math.round((inRangeCount / filteredReadings.length) * 100) 
+                    const inRangePercent = filteredReadings.length > 0
+                      ? Math.round((inRangeCount / filteredReadings.length) * 100)
                       : 0;
+
+                    const attachments: Array<{ filename: string; contentBase64: string; contentType?: string }> = [];
+                    if (attachGeneratedPdf && user && filteredReadings.length > 0) {
+                      const pdfObj = generateGlucoseReportPDFBase64(user, filteredReadings, language);
+                      attachments.push(pdfObj);
+                    }
+                    if (uploadedAttachment) {
+                      attachments.push({
+                        filename: uploadedAttachment.filename,
+                        contentBase64: uploadedAttachment.contentBase64,
+                        contentType: uploadedAttachment.contentType
+                      });
+                    }
+
+                    const recentReadings = filteredReadings.slice(0, 10).map(r => ({
+                      recordedAt: new Date(r.recordedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }),
+                      glucoseDisplay: formatDisplay(r.glucoseValue),
+                      timing: r.measurementTiming.replace('_', ' '),
+                      category: r.interpretation.category
+                    }));
 
                     const res = await EmailService.sendReport({
                       to: emailRecipient,
                       userName: user?.name || (isRtl ? 'المريض' : 'Patient'),
-                      avgGlucose: preferredUnit === 'mmol/L' 
-                        ? `${convertGlucose(avgMgDl, 'mg/dL', 'mmol/L')} mmol/L` 
+                      avgGlucose: preferredUnit === 'mmol/L'
+                        ? `${convertGlucose(avgMgDl, 'mg/dL', 'mmol/L')} mmol/L`
                         : `${avgMgDl} mg/dL`,
                       totalLogs: filteredReadings.length,
                       inRangePercent,
                       notes: emailNotes.trim() || undefined,
+                      recentReadings,
+                      attachments: attachments.length > 0 ? attachments : undefined
                     });
 
                     if (res.success) {
                       setEmailResult({
                         success: true,
                         message: isRtl
-                          ? `تم إرسال التقرير الطبي بنجاح إلى ${emailRecipient}!`
-                          : `Clinical report sent successfully to ${emailRecipient}!`
+                          ? `تم إرسال التقرير الطبي${res.attachmentsCount ? ` (مع ${res.attachmentsCount} مرفق)` : ''} بنجاح إلى ${emailRecipient}!`
+                          : `Clinical report${res.attachmentsCount ? ` (with ${res.attachmentsCount} attachment)` : ''} sent successfully to ${emailRecipient}!`
                       });
                     } else {
                       setEmailResult({
@@ -623,7 +730,7 @@ export const HistoryPage: React.FC = () => {
                 <span>
                   {isSendingEmail
                     ? (isRtl ? 'جاري الإرسال...' : 'Sending...')
-                    : (isRtl ? 'إرسال الآن' : 'Send Now')}
+                    : (isRtl ? 'إرسال التقرير الآن' : 'Send Report Now')}
                 </span>
               </button>
             </div>

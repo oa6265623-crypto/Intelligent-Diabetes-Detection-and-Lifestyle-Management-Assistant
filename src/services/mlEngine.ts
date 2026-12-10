@@ -10,6 +10,7 @@ export interface MLPredictionInput {
   fastingGlucose?: number;
   hba1c?: number;
   insulin?: number;
+  smokingStatus?: 'never' | 'former' | 'current';
 }
 
 export interface LiveModelMetrics {
@@ -30,8 +31,11 @@ export interface LiveModelInfo {
   mode: 'trained_model' | 'baseline_estimator';
   model?: {
     modelVersion: string;
+    modelType?: 'gbdt' | 'random_forest';
     algorithm: string;
     datasetName: string;
+    datasetSourceUrl?: string;
+    datasetSources?: Array<{ name: string; url: string; rows: number; region?: string }>;
     trainedAt: string;
     featureNames: string[];
     featureImportances: Record<string, number>;
@@ -40,6 +44,9 @@ export interface LiveModelInfo {
       maxDepth: number;
       minSamplesLeaf: number;
       testSplitRatio: number;
+      learningRate?: number;
+      l2Lambda?: number;
+      subsample?: number;
     };
     metrics: LiveModelMetrics;
   };

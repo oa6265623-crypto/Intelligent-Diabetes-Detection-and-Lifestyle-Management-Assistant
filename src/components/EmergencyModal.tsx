@@ -38,11 +38,11 @@ export const EmergencyModal: React.FC<EmergencyModalProps> = ({
             <div className="p-2 bg-white/20 rounded-xl">
               <AlertTriangle className="w-6 h-6 text-white animate-pulse" />
             </div>
-            <div>
-              <h3 className="font-extrabold text-base sm:text-lg leading-tight">
+            <div className="flex flex-col gap-1 text-start">
+              <h3 className="font-extrabold text-base sm:text-lg leading-snug">
                 {isRtl ? 'بروتوكول السلامة الطبية لحالات الطوارئ' : 'Emergency Blood Glucose Protocols'}
               </h3>
-              <p className="text-xs text-rose-100 font-medium">
+              <p className="text-xs text-rose-100 font-medium leading-snug">
                 {isRtl ? 'إجراءات إنقاذ سريرية معتمدة لحالات الهبوط والارتفاع الحاد' : 'Standard Clinical Triage for Acute Hypo & Hyperglycemia'}
               </p>
             </div>

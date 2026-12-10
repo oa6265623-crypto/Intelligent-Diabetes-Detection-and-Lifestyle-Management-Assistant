@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useLanguage } from '../i18n/LanguageContext';
+import { useAuth } from '../contexts/AuthContext';
 import { useHealthData } from '../contexts/HealthDataContext';
 import { DisclaimerBanner } from '../components/DisclaimerBanner';
 import { MeasurementTiming, GlucoseUnit, Reading } from '../types';
@@ -24,6 +25,7 @@ interface DailyTrackingPageProps {
 
 export const DailyTrackingPage: React.FC<DailyTrackingPageProps> = ({ onNavigate, onOpenEmergency }) => {
   const { t, isRtl } = useLanguage();
+  const { user, isAuthenticated } = useAuth();
   const { readings, addReading, deleteReading, preferredUnit, setPreferredUnit } = useHealthData();
 
   const [glucoseVal, setGlucoseVal] = useState<string>('');
@@ -43,22 +45,44 @@ export const DailyTrackingPage: React.FC<DailyTrackingPageProps> = ({ onNavigate
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  if (!isAuthenticated || !user) {
+    return (
+      <div className="max-w-lg mx-auto my-12 bg-white rounded-2xl border border-slate-200 p-8 text-center shadow-xs">
+        <Droplet className="w-10 h-10 text-teal-600 mx-auto mb-3" />
+        <h2 className="text-lg font-bold text-slate-900 mb-2">
+          {isRtl ? 'يرجى تسجيل الدخول لتسجيل القراءات' : 'Sign in required to log readings'}
+        </h2>
+        <p className="text-sm text-slate-600 leading-relaxed mb-6">
+          {isRtl
+            ? 'تسجيل قراءات السكر متاح فقط للمستخدمين المسجلين لحفظ بياناتك بشكل آمن ومرتبط بحسابك.'
+            : 'Glucose reading logs are only available to signed-in users so your records stay securely tied to your account.'}
+        </p>
+        <button
+          onClick={() => onNavigate('login')}
+          className="px-6 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-bold transition"
+        >
+          {t.nav.login}
+        </button>
+      </div>
+    );
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
 
     const val = parseFloat(glucoseVal);
-    if (isNaN(val) || val <= 0) {
-      setErrorMsg(isRtl ? 'يرجى إدخال قيمة صحيحة لسكر الدم' : 'Please provide a valid positive glucose reading');
+    if (isNaN(val) || val < 0) {
+      setErrorMsg(isRtl ? 'يرجى إدخال قيمة صحيحة لسكر الدم (0 أو أكبر)' : 'Please provide a valid non-negative glucose reading');
       return;
     }
 
-    if (unit === 'mg/dL' && (val < 20 || val > 700)) {
-      setErrorMsg(isRtl ? 'قيمة سكر الدم خارج النطاق الفسيولوجي المعتاد (20-700 ملغ/دسل)' : 'Reading outside plausible physiological limits (20–700 mg/dL)');
+    if (unit === 'mg/dL' && (val < 0 || val > 700)) {
+      setErrorMsg(isRtl ? 'قيمة سكر الدم يجب أن تكون بين 0 و 700 ملغ/دسل' : 'Reading must be between 0 and 700 mg/dL');
       return;
     }
-    if (unit === 'mmol/L' && (val < 1.1 || val > 38.8)) {
-      setErrorMsg(isRtl ? 'قيمة سكر الدم خارج النطاق الفسيولوجي المعتاد (1.1-38.8 مليمول/لتر)' : 'Reading outside plausible physiological limits (1.1–38.8 mmol/L)');
+    if (unit === 'mmol/L' && (val < 0 || val > 38.8)) {
+      setErrorMsg(isRtl ? 'قيمة سكر الدم يجب أن تكون بين 0 و 38.8 مليمول/لتر' : 'Reading must be between 0 and 38.8 mmol/L');
       return;
     }
 
@@ -177,6 +201,7 @@ export const DailyTrackingPage: React.FC<DailyTrackingPageProps> = ({ onNavigate
                 </label>
                 <input
                   type="number"
+                  min="0"
                   step={unit === 'mmol/L' ? '0.1' : '1'}
                   value={glucoseVal}
                   onChange={(e) => setGlucoseVal(e.target.value)}
@@ -254,12 +279,17 @@ export const DailyTrackingPage: React.FC<DailyTrackingPageProps> = ({ onNavigate
                 </label>
                 <input
                   type="number"
+                  min="0"
+                  max="350"
                   step="0.1"
-                  placeholder="kg"
+                  placeholder={user?.weight !== undefined ? `${user.weight} kg` : 'kg'}
                   value={weight}
                   onChange={(e) => setWeight(e.target.value)}
                   className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
                 />
+                <span className="block text-[10px] text-teal-700 mt-0.5 truncate">
+                  {isRtl ? 'تعديله يُحدّث الملف الشخصي تلقائياً' : 'Updates profile automatically'}
+                </span>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1 truncate">
@@ -267,6 +297,8 @@ export const DailyTrackingPage: React.FC<DailyTrackingPageProps> = ({ onNavigate
                 </label>
                 <input
                   type="number"
+                  min="0"
+                  max="24"
                   step="0.5"
                   placeholder="hours"
                   value={sleepHours}

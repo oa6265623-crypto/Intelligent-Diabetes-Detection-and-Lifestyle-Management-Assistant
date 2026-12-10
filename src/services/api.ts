@@ -170,6 +170,20 @@ export class ApiService {
     };
   }
 
+  private static serverSessionToken: string | null = null;
+  private static pendingPasswords = new Map<string, string>();
+
+  private static async getAuthBearerHeader(): Promise<Record<string, string>> {
+    const headers: Record<string, string> = {};
+    const fbIdToken = await FirebaseService.getCurrentIdToken().catch(() => null);
+    if (fbIdToken) {
+      headers['Authorization'] = `Bearer ${fbIdToken}`;
+    } else if (this.serverSessionToken) {
+      headers['Authorization'] = `Bearer ${this.serverSessionToken}`;
+    }
+    return headers;
+  }
+
   // Current authenticated user
   static getCurrentUser(): User | null {
     const raw = localStorage.getItem(STORAGE_KEYS.CURRENT_USER);
@@ -191,6 +205,7 @@ export class ApiService {
       localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(user));
       localStorage.setItem(STORAGE_KEYS.TOKEN, `token_${user.id}_${Date.now()}`);
     } else {
+      this.serverSessionToken = null;
       localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
       localStorage.removeItem(STORAGE_KEYS.TOKEN);
     }
@@ -209,14 +224,159 @@ export class ApiService {
     localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
   }
 
-  // Auth: Login
-  static async login(email: string, pass: string): Promise<{ user: User; token: string }> {
-    await new Promise(r => setTimeout(r, 250));
+  /**
+   * Mirror cloud readings into local per-user cache without touching other users' records.
+   */
+  static cacheReadingsForUser(userId: string, cloudReadings: Reading[]): void {
+    if (!userId || DEMO_USER_IDS.has(userId)) return;
+    try {
+      const all: Reading[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.READINGS) || '[]');
+      const otherUsers = all.filter(r => r.userId !== userId);
+      const dedup = new Map<string, Reading>();
+      for (const rd of cloudReadings) {
+        if (rd.userId === userId) dedup.set(rd.id, rd);
+      }
+      const next = [...otherUsers, ...Array.from(dedup.values())];
+      localStorage.setItem(STORAGE_KEYS.READINGS, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  /**
+   * Aligns an authenticated Email/Password user with Firebase Auth + Cloud Firestore:
+   * 1) Establishes a real Firebase Auth session so Firestore rules permit owner reads/writes.
+   * 2) Migrates any existing local readings/assessments from a local usr_* ID to the Firebase UID.
+   * 3) Bidirectionally reconciles profile, readings, and risk assessments with Cloud Firestore.
+   */
+  private static async syncUserSessionWithFirebase(baseUser: User, password?: string): Promise<User> {
+    if (!baseUser || isDemoUserRecord(baseUser)) return baseUser;
+    try {
+      const fbUser = password
+        ? await FirebaseService.ensureEmailPasswordSession(baseUser.email, password, baseUser.name)
+        : null;
+      if (!fbUser) return baseUser;
+
+      const oldId = baseUser.id;
+      const fbUid = fbUser.uid;
+
+      // Migrate local records if transitioning from a local ID (usr_...) to Firebase UID
+      if (oldId && oldId !== fbUid) {
+        const allReadings: Reading[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.READINGS) || '[]');
+        let readingsChanged = false;
+        for (const r of allReadings) {
+          if (r.userId === oldId) {
+            r.userId = fbUid;
+            readingsChanged = true;
+          }
+        }
+        if (readingsChanged) {
+          localStorage.setItem(STORAGE_KEYS.READINGS, JSON.stringify(allReadings));
+        }
+
+        const allRisks: RiskAssessment[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.RISK_ASSESSMENTS) || '[]');
+        let risksChanged = false;
+        for (const rk of allRisks) {
+          if (rk.userId === oldId) {
+            rk.userId = fbUid;
+            risksChanged = true;
+          }
+        }
+        if (risksChanged) {
+          localStorage.setItem(STORAGE_KEYS.RISK_ASSESSMENTS, JSON.stringify(allRisks));
+        }
+
+        const oldUnit = localStorage.getItem(`preferred_glucose_unit_${oldId}`);
+        if (oldUnit && !localStorage.getItem(`preferred_glucose_unit_${fbUid}`)) {
+          localStorage.setItem(`preferred_glucose_unit_${fbUid}`, oldUnit);
+        }
+
+        const oldChat = localStorage.getItem(`${STORAGE_KEYS.CHAT_MESSAGES}_${oldId}`);
+        if (oldChat && !localStorage.getItem(`${STORAGE_KEYS.CHAT_MESSAGES}_${fbUid}`)) {
+          localStorage.setItem(`${STORAGE_KEYS.CHAT_MESSAGES}_${fbUid}`, oldChat);
+        }
+      }
+
+      // Reconcile cloud Firestore profile with local/server profile using latest updatedAt
+      const cloudProfile = await FirebaseService.getUserProfile(fbUid).catch(() => null);
+      const localUpdatedMs = Date.parse(baseUser.updatedAt || '') || 0;
+      const cloudUpdatedMs = Date.parse(cloudProfile?.updatedAt || '') || 0;
+
+      const reconciled: User = cloudProfile && cloudUpdatedMs >= localUpdatedMs
+        ? {
+            ...baseUser,
+            ...cloudProfile,
+            id: fbUid,
+            email: baseUser.email.trim().toLowerCase(),
+            role: baseUser.role, // Server/admin role remains authoritative
+            emailVerified: true,
+            updatedAt: new Date().toISOString()
+          }
+        : {
+            ...baseUser,
+            id: fbUid,
+            emailVerified: true,
+            updatedAt: new Date().toISOString()
+          };
+
+      await FirebaseService.saveUserProfile(reconciled).catch(() => {});
+      this.upsertUserRecord(reconciled);
+
+      // Push any local-only readings up to Firestore and refresh local cache from cloud
+      const [cloudReadings, cloudRisks] = await Promise.all([
+        FirebaseService.getReadings(fbUid).catch(() => []),
+        FirebaseService.getRiskHistory(fbUid).catch(() => [])
+      ]);
+
+      const allLocalReadings: Reading[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.READINGS) || '[]');
+      const userLocalReadings = allLocalReadings.filter(r => r.userId === fbUid);
+      const cloudReadingIds = new Set(cloudReadings.map(r => r.id));
+      const unsyncedReadings = userLocalReadings.filter(r => !cloudReadingIds.has(r.id));
+
+      if (unsyncedReadings.length > 0) {
+        await Promise.all(
+          unsyncedReadings.map(r => FirebaseService.addReading(fbUid, r).catch(() => {}))
+        );
+      }
+
+      this.cacheReadingsForUser(fbUid, [...cloudReadings, ...unsyncedReadings]);
+
+      // Push any local-only risk assessments up to Firestore and refresh local cache
+      const allLocalRisks: RiskAssessment[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.RISK_ASSESSMENTS) || '[]');
+      const userLocalRisks = allLocalRisks.filter(r => r.userId === fbUid);
+      const cloudRiskIds = new Set(cloudRisks.map(r => r.id));
+      const unsyncedRisks = userLocalRisks.filter(r => !cloudRiskIds.has(r.id));
+
+      if (unsyncedRisks.length > 0) {
+        await Promise.all(
+          unsyncedRisks.map(rk => FirebaseService.saveRiskAssessment(fbUid, rk).catch(() => {}))
+        );
+      }
+
+      const otherUsersRisks = allLocalRisks.filter(r => r.userId !== fbUid);
+      const mergedRiskMap = new Map<string, RiskAssessment>();
+      for (const rk of [...cloudRisks, ...unsyncedRisks]) {
+        if (rk.userId === fbUid) mergedRiskMap.set(rk.id, rk);
+      }
+      localStorage.setItem(
+        STORAGE_KEYS.RISK_ASSESSMENTS,
+        JSON.stringify([...otherUsersRisks, ...Array.from(mergedRiskMap.values())])
+      );
+
+      return reconciled;
+    } catch {
+      return baseUser;
+    }
+  }
+
+  // Auth: Login (Server + Cloud Firebase Auth & Firestore + strict credential verification)
+  static async login(email: string, pass: string): Promise<{ user: User; token: string; adminToken?: string | null }> {
+    await new Promise(r => setTimeout(r, 200));
     const normalizedEmail = email.trim().toLowerCase();
     const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
     const credentials = JSON.parse(localStorage.getItem(STORAGE_KEYS.CREDENTIALS) || '{}');
 
-    // Server-verified fixed test patient account (test@omar.com — strictly patient role, isolated userId)
+    // 1. Server-verified fixed test account (test@omar.com — honors Admin promotion if promoted)
     if (normalizedEmail === 'test@omar.com') {
       const res = await fetch('/api/auth/test-user-login', {
         method: 'POST',
@@ -228,24 +388,161 @@ export class ApiService {
         throw new Error(data.error || 'كلمة المرور غير صحيحة. يرجى المحاولة مرة أخرى.');
       }
 
+      if (data.sessionToken) {
+        this.serverSessionToken = data.sessionToken;
+      }
+
       const existingIdx = users.findIndex(u => u.email.toLowerCase() === normalizedEmail);
-      const syncedUser: User =
+      let syncedUser: User =
         existingIdx !== -1
-          ? { ...users[existingIdx], emailVerified: true, role: 'user' }
+          ? { ...users[existingIdx], emailVerified: true, role: data.user.role }
           : (data.user as User);
 
-      if (existingIdx === -1) {
-        users.push(syncedUser);
-      } else {
-        users[existingIdx] = syncedUser;
-      }
-      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
+      syncedUser = await this.syncUserSessionWithFirebase(syncedUser, pass);
+      this.upsertUserRecord(syncedUser);
 
       const token = `jwt_${syncedUser.id}_${Date.now()}`;
       this.setCurrentUser(syncedUser);
-      return { user: syncedUser, token };
+      return { user: syncedUser, token, adminToken: data.adminToken || null };
     }
 
+    // 2. Try server registry + Firebase cloud verification (handles clickable link activation, promoted admins, and fresh cloud containers)
+    try {
+      const serverRes = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: normalizedEmail, password: pass })
+      });
+      const serverData = await serverRes.json().catch(() => ({}));
+
+      if (serverRes.ok && serverData.success && serverData.user) {
+        if (serverData.sessionToken) {
+          this.serverSessionToken = serverData.sessionToken;
+        }
+
+        const localIdx = users.findIndex(u => u.email.toLowerCase() === normalizedEmail);
+        let mergedUser: User =
+          localIdx !== -1
+            ? { ...users[localIdx], ...serverData.user, role: serverData.user.role, emailVerified: true }
+            : (serverData.user as User);
+
+        mergedUser = await this.syncUserSessionWithFirebase(mergedUser, pass);
+        this.upsertUserRecord(mergedUser);
+
+        const token = `jwt_${mergedUser.id}_${Date.now()}`;
+        this.setCurrentUser(mergedUser);
+        return { user: mergedUser, token, adminToken: serverData.adminToken || null };
+      }
+
+      if (serverRes.status === 401) {
+        throw new Error(serverData.error || 'كلمة المرور غير صحيحة. يرجى المحاولة مرة أخرى.');
+      }
+
+      if (serverRes.status === 403 && serverData.deleted) {
+        throw new Error(serverData.error || 'تم حذف هذا الحساب من قِبل إدارة النظام.');
+      }
+
+      if (serverRes.status === 403 && serverData.code === 'EMAIL_NOT_VERIFIED') {
+        let emailError: string | undefined;
+        try {
+          await this.resendVerificationCode(normalizedEmail);
+        } catch (err: any) {
+          emailError = err?.message || 'تعذر إرسال رابط ورمز التفعيل عبر البريد الإلكتروني.';
+        }
+        const unverifiedErr: any = new Error('EMAIL_NOT_VERIFIED');
+        if (emailError) unverifiedErr.emailError = emailError;
+        throw unverifiedErr;
+      }
+    } catch (err: any) {
+      if (
+        err?.message === 'EMAIL_NOT_VERIFIED' ||
+        err?.message?.includes('كلمة المرور') ||
+        err?.message?.includes('تم حذف هذا الحساب')
+      ) {
+        throw err;
+      }
+      // Fall through to direct Cloud Firebase Auth login
+    }
+
+    // 2.5 Cloud-first direct Firebase Auth + Firestore login (works on any device or stateless cloud deployment)
+    try {
+      const fbUser = await FirebaseService.signInWithEmailPassword(normalizedEmail, pass);
+      if (fbUser) {
+        // Block & purge accounts deleted by an admin in Cloud Firestore
+        const isDeleted = await FirebaseService.isUserDeletedInCloud(fbUser.uid);
+        if (isDeleted) {
+          await FirebaseService.purgeCurrentDeletedAuthUser();
+          throw new Error('تم حذف هذا الحساب من قِبل إدارة النظام.');
+        }
+
+        const cloudProfile = await FirebaseService.getUserProfile(fbUser.uid).catch(() => null);
+        const isVerified = Boolean(fbUser.emailVerified || cloudProfile?.emailVerified);
+        if (!isVerified) {
+          let emailError: string | undefined;
+          try {
+            await this.resendVerificationCode(normalizedEmail);
+          } catch (err: any) {
+            emailError = err?.message || 'تعذر إرسال رابط ورمز التفعيل عبر البريد الإلكتروني.';
+          }
+          const unverifiedErr: any = new Error('EMAIL_NOT_VERIFIED');
+          if (emailError) unverifiedErr.emailError = emailError;
+          throw unverifiedErr;
+        }
+
+        // Check real Cloud Firestore /admins/{uid} promotion status and obtain a server Admin session token
+        const isCloudAdmin = await FirebaseService.isCurrentUserCloudAdmin();
+        let exchangedAdminToken: string | null = null;
+        if (isCloudAdmin) {
+          try {
+            const fbIdToken = await fbUser.getIdToken();
+            const exRes = await fetch('/api/admin/exchange-firebase-token', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${fbIdToken}` }
+            });
+            const exData = await exRes.json().catch(() => ({}));
+            if (exRes.ok && exData.isAdmin && exData.adminToken) {
+              exchangedAdminToken = exData.adminToken;
+            }
+          } catch {
+            // Non-fatal
+          }
+        }
+
+        const nowIso = new Date().toISOString();
+        const baseCloudUser: User = {
+          id: fbUser.uid,
+          name: cloudProfile?.name || fbUser.displayName || normalizedEmail.split('@')[0],
+          email: normalizedEmail,
+          role: isCloudAdmin ? 'admin' : 'user',
+          age: cloudProfile?.age ?? 30,
+          height: cloudProfile?.height ?? 170,
+          weight: cloudProfile?.weight ?? 70,
+          familyHistory: cloudProfile?.familyHistory ?? false,
+          physicalActivity: cloudProfile?.physicalActivity ?? 'moderate',
+          smokingStatus: cloudProfile?.smokingStatus ?? 'never',
+          preferredLanguage: cloudProfile?.preferredLanguage ?? 'ar',
+          emailVerified: true,
+          createdAt: cloudProfile?.createdAt || nowIso,
+          updatedAt: cloudProfile?.updatedAt || nowIso
+        };
+
+        const syncedCloudUser = await this.syncUserSessionWithFirebase(baseCloudUser, pass);
+        this.upsertUserRecord(syncedCloudUser);
+        const token = `jwt_${syncedCloudUser.id}_${Date.now()}`;
+        this.setCurrentUser(syncedCloudUser);
+        return { user: syncedCloudUser, token, adminToken: exchangedAdminToken };
+      }
+    } catch (err: any) {
+      if (err?.message === 'EMAIL_NOT_VERIFIED' || err?.message?.includes('تم حذف هذا الحساب')) {
+        throw err;
+      }
+      const code = err?.code || '';
+      if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+        throw new Error('البريد الإلكتروني أو كلمة المرور غير صحيحة. يرجى التحقق من بياناتك والمحاولة مرة أخرى.');
+      }
+    }
+
+    // 3. Fallback for legacy local-only accounts
     const found = users.find(u => u.email.toLowerCase() === normalizedEmail && !isDemoUserRecord(u));
     
     if (!found) {
@@ -257,80 +554,107 @@ export class ApiService {
     }
 
     if (!found.emailVerified) {
-      let emailError: string | undefined;
-      try {
-        await this.resendVerificationCode(found.email);
-      } catch (err: any) {
-        emailError = err?.message || 'تعذر إرسال رمز التحقق عبر البريد الإلكتروني.';
+      // Check if user already clicked the activation link in their email
+      const linkStatus = await EmailService.checkActivationStatus(found.email);
+      if (linkStatus.activated) {
+        found.emailVerified = true;
+        found.updatedAt = new Date().toISOString();
+        localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
+      } else {
+        let emailError: string | undefined;
+        try {
+          await this.resendVerificationCode(found.email);
+        } catch (err: any) {
+          emailError = err?.message || 'تعذر إرسال رمز التحقق عبر البريد الإلكتروني.';
+        }
+        const unverifiedErr: any = new Error('EMAIL_NOT_VERIFIED');
+        if (emailError) {
+          unverifiedErr.emailError = emailError;
+        }
+        throw unverifiedErr;
       }
-      const unverifiedErr: any = new Error('EMAIL_NOT_VERIFIED');
-      if (emailError) {
-        unverifiedErr.emailError = emailError;
-      }
-      throw unverifiedErr;
     }
     
-    const token = `jwt_${found.id}_${Date.now()}`;
-    this.setCurrentUser(found);
-    return { user: found, token };
+    const syncedLocal = await this.syncUserSessionWithFirebase(found, pass);
+    this.upsertUserRecord(syncedLocal);
+    const token = `jwt_${syncedLocal.id}_${Date.now()}`;
+    this.setCurrentUser(syncedLocal);
+    return { user: syncedLocal, token, adminToken: null };
   }
 
-  // Auth: Register (Creates account with emailVerified=false and sends 6-digit verification code via Gmail)
+  // Auth: Simplified Register (Name + Email + Password; sends clickable activation link + 6-digit code)
   static async register(data: {
     name: string;
     email: string;
     password: string;
-    age: number;
-    height: number;
-    weight: number;
-    familyHistory: boolean;
-    physicalActivity: 'sedentary' | 'light' | 'moderate' | 'active';
+    age?: number;
+    height?: number;
+    weight?: number;
+    familyHistory?: boolean;
+    physicalActivity?: 'sedentary' | 'light' | 'moderate' | 'active';
     smokingStatus?: 'never' | 'former' | 'current';
-    preferredLanguage: 'en' | 'ar';
+    preferredLanguage?: 'en' | 'ar';
   }): Promise<{ user: User; token: string; requiresVerification: boolean }> {
-    await new Promise(r => setTimeout(r, 300));
+    await new Promise(r => setTimeout(r, 250));
     const normalizedEmail = data.email.trim().toLowerCase();
     const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
     
-    if (users.some(u => u.email.toLowerCase() === normalizedEmail)) {
+    if (users.some(u => u.email.toLowerCase() === normalizedEmail && u.emailVerified)) {
       throw new Error('يوجد حساب مسجل بالفعل بهذا البريد الإلكتروني. يرجى تسجيل الدخول بدلاً من ذلك.');
     }
 
+    const existingUnverifiedIdx = users.findIndex(u => u.email.toLowerCase() === normalizedEmail && !u.emailVerified);
+
     const newUser: User = {
-      id: `usr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: existingUnverifiedIdx !== -1
+        ? users[existingUnverifiedIdx].id
+        : `usr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       name: data.name.trim(),
       email: normalizedEmail,
       role: 'user',
-      age: data.age,
-      height: data.height,
-      weight: data.weight,
-      familyHistory: data.familyHistory,
-      physicalActivity: data.physicalActivity,
-      smokingStatus: data.smokingStatus || 'never',
-      preferredLanguage: data.preferredLanguage,
+      age: data.age ?? 30,
+      height: data.height ?? 170,
+      weight: data.weight ?? 70,
+      familyHistory: data.familyHistory ?? false,
+      physicalActivity: data.physicalActivity ?? 'moderate',
+      smokingStatus: data.smokingStatus ?? 'never',
+      preferredLanguage: data.preferredLanguage ?? 'ar',
       emailVerified: false,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
 
-    // Generate 6-digit verification code and dispatch real Gmail email BEFORE persisting account
+    // Dispatch activation email (Supabase Auth Email primary -> Resend / Gmail SMTP fallback)
     const verificationCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const emailRes = await EmailService.sendVerificationCode(newUser.email, newUser.name, verificationCode);
+    const emailRes = await EmailService.sendVerificationCode(
+      newUser.email,
+      newUser.name,
+      verificationCode,
+      data.password,
+      false
+    );
     if (!emailRes || !emailRes.success) {
       throw new Error(
         emailRes?.error ||
-          'تعذر إرسال رسالة التحقق إلى بريدك الإلكتروني. يرجى التأكد من إعدادات خادم البريد (Gmail App Password) والمحاولة مرة أخرى.'
+          'تعذر إرسال رسالة التفعيل إلى بريدك الإلكتروني. يرجى التأكد من إعدادات Supabase أو خادم البريد والمحاولة مرة أخرى.'
       );
+    }
+
+    if (emailRes.autoConfirmed) {
+      newUser.emailVerified = true;
     }
 
     const activeCode = emailRes.code ? emailRes.code.toString().trim() : verificationCode;
 
-    users.push(newUser);
+    if (existingUnverifiedIdx !== -1) {
+      users[existingUnverifiedIdx] = newUser;
+    } else {
+      users.push(newUser);
+    }
     localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
 
-    const credentials = JSON.parse(localStorage.getItem(STORAGE_KEYS.CREDENTIALS) || '{}');
-    credentials[normalizedEmail] = data.password;
-    localStorage.setItem(STORAGE_KEYS.CREDENTIALS, JSON.stringify(credentials));
+    // Hold password only in memory during the registration -> email verification handshake
+    this.pendingPasswords.set(normalizedEmail, data.password);
 
     const codes = JSON.parse(localStorage.getItem(STORAGE_KEYS.VERIFICATION_CODES) || '{}');
     codes[normalizedEmail] = {
@@ -339,8 +663,63 @@ export class ApiService {
     };
     localStorage.setItem(STORAGE_KEYS.VERIFICATION_CODES, JSON.stringify(codes));
 
-    // User is NOT logged in until email verification succeeds
-    return { user: newUser, token: '', requiresVerification: true };
+    // Also register securely on server so activation link, login, and admin user management stay in sync
+    try {
+      const regRes = await fetch('/api/auth/register-record', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: newUser.id,
+          name: newUser.name,
+          email: newUser.email,
+          password: data.password,
+          preferredLanguage: newUser.preferredLanguage
+        })
+      });
+      if (regRes.status === 409) {
+        const regErr = await regRes.json().catch(() => ({}));
+        throw new Error(regErr.error || 'يوجد حساب مسجل بالفعل بهذا البريد الإلكتروني. يرجى تسجيل الدخول بدلاً من ذلك.');
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('مسجل بالفعل')) throw err;
+      // Local fallback already persisted
+    }
+
+    // User is NOT logged in until email activation succeeds (unless Supabase auto-confirmed)
+    return { user: newUser, token: '', requiresVerification: !newUser.emailVerified };
+  }
+
+  // Check if user activated their account via the clickable link in their email
+  static async checkEmailLinkActivation(email: string): Promise<{ activated: boolean; user?: User }> {
+    const normalizedEmail = email.trim().toLowerCase();
+    const status = await EmailService.checkActivationStatus(normalizedEmail);
+    if (!status.activated) {
+      return { activated: false };
+    }
+
+    const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+    const idx = users.findIndex(u => u.email.toLowerCase() === normalizedEmail);
+    if (idx !== -1) {
+      users[idx].emailVerified = true;
+      users[idx].updatedAt = new Date().toISOString();
+      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
+
+      const codes = JSON.parse(localStorage.getItem(STORAGE_KEYS.VERIFICATION_CODES) || '{}');
+      delete codes[normalizedEmail];
+      localStorage.setItem(STORAGE_KEYS.VERIFICATION_CODES, JSON.stringify(codes));
+
+      const pendingPass = this.pendingPasswords.get(normalizedEmail);
+      const syncedUser = pendingPass
+        ? await this.syncUserSessionWithFirebase(users[idx], pendingPass)
+        : users[idx];
+      if (pendingPass) {
+        this.pendingPasswords.delete(normalizedEmail);
+        this.upsertUserRecord(syncedUser);
+      }
+
+      return { activated: true, user: syncedUser };
+    }
+    return { activated: true };
   }
 
   // Verify registration code
@@ -359,24 +738,23 @@ export class ApiService {
 
     let isValid = Boolean(storedCode && storedCode === inputCode);
 
-    if (!isValid) {
-      try {
-        const verifyRes = await fetch('/api/email/check-verification', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: normalizedEmail, code: inputCode })
-        });
-        const json = await verifyRes.json();
-        if (json && json.valid) {
-          isValid = true;
-        }
-      } catch (checkErr) {
-        console.warn('Verification server fallback check error:', checkErr);
+    // Always notify server check endpoint so server user registry is also marked emailVerified=true
+    try {
+      const verifyRes = await fetch('/api/email/check-verification', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: normalizedEmail, code: inputCode })
+      });
+      const json = await verifyRes.json();
+      if (json && json.valid) {
+        isValid = true;
       }
+    } catch (checkErr) {
+      console.warn('Verification server check warning:', checkErr);
     }
 
     if (!isValid) {
-      throw new Error('رمز التحقق غير صحيح أو انتهت صلاحيته. يرجى التأكد من الرمز المدخل المكون من 6 أرقام أو طلب رمز جديد.');
+      throw new Error('رمز التحقق غير صحيح أو انتهت صلاحيته. يرجى التأكد من الرمز المدخل المكون من 6 أرقام أو الضغط على رابط التفعيل في البريد.');
     }
 
     const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
@@ -392,33 +770,36 @@ export class ApiService {
     delete codes[normalizedEmail];
     localStorage.setItem(STORAGE_KEYS.VERIFICATION_CODES, JSON.stringify(codes));
 
-    const verifiedUser = users[userIndex];
+    const credentials = JSON.parse(localStorage.getItem(STORAGE_KEYS.CREDENTIALS) || '{}');
+    const savedPass = this.pendingPasswords.get(normalizedEmail) || credentials[normalizedEmail];
+    const verifiedUser = await this.syncUserSessionWithFirebase(users[userIndex], savedPass);
+    this.pendingPasswords.delete(normalizedEmail);
+    this.upsertUserRecord(verifiedUser);
     this.setCurrentUser(verifiedUser);
-
-    try {
-      await FirebaseService.saveUserProfile(verifiedUser);
-    } catch {
-      // Local fallback for non-Firebase Auth users
-    }
 
     return { success: true, user: verifiedUser };
   }
 
-  // Resend verification code
+  // Resend verification email (triggers Supabase /auth/v1/resend or SMTP fallback)
   static async resendVerificationCode(email: string): Promise<{ success: boolean }> {
     const normalizedEmail = email.trim().toLowerCase();
     const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+    const credentials = JSON.parse(localStorage.getItem(STORAGE_KEYS.CREDENTIALS) || '{}');
     const user = users.find(u => u.email.toLowerCase() === normalizedEmail);
-    if (!user) {
-      throw new Error('لا يوجد حساب مرتبط بهذا البريد الإلكتروني.');
-    }
+    const displayName = user?.name || normalizedEmail.split('@')[0];
 
     const newCode = Math.floor(100000 + Math.random() * 900000).toString();
-    const emailRes = await EmailService.sendVerificationCode(user.email, user.name, newCode);
+    const emailRes = await EmailService.sendVerificationCode(
+      normalizedEmail,
+      displayName,
+      newCode,
+      this.pendingPasswords.get(normalizedEmail) || credentials[normalizedEmail],
+      true
+    );
     if (!emailRes || !emailRes.success) {
       throw new Error(
         emailRes?.error ||
-          'تعذر إعادة إرسال رمز التحقق إلى بريدك الإلكتروني. يرجى التأكد من صلاحية إعدادات البريد.'
+          'تعذر إعادة إرسال رابط التفعيل إلى بريدك الإلكتروني. يرجى التأكد من صلاحية إعدادات البريد.'
       );
     }
 
@@ -463,7 +844,7 @@ export class ApiService {
     return { success: true };
   }
 
-  // Confirm password reset
+  // Confirm password reset (updates server scrypt password hash using verified 6-digit code)
   static async confirmPasswordReset(email: string, code: string, newPassword: string): Promise<{ success: boolean }> {
     const normalizedEmail = email.trim().toLowerCase();
     const cleanDigits = (val: string) => (val || '')
@@ -473,39 +854,44 @@ export class ApiService {
       .trim();
 
     const inputCode = cleanDigits(code);
+    if (!newPassword || newPassword.length < 8) {
+      throw new Error('يجب ألا تقل كلمة المرور الجديدة عن 8 أحرف.');
+    }
+
     const resets = JSON.parse(localStorage.getItem(STORAGE_KEYS.RESET_CODES) || '{}');
     const record = resets[normalizedEmail];
     const storedCode = record ? cleanDigits(record.code) : '';
 
     let isValid = Boolean(storedCode && storedCode === inputCode);
 
-    if (!isValid) {
-      try {
-        const verifyRes = await fetch('/api/email/check-reset-code', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: normalizedEmail, code: inputCode })
-        });
-        const json = await verifyRes.json();
-        if (json && json.valid) {
-          isValid = true;
-        }
-      } catch (checkErr) {
-        console.warn('Reset server fallback check error:', checkErr);
+    // Verify & apply password reset directly on server so scrypt hash stays authoritative
+    try {
+      const resetRes = await fetch('/api/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: normalizedEmail, code: inputCode, newPassword })
+      });
+      const resetJson = await resetRes.json().catch(() => ({}));
+      if (resetRes.ok && resetJson.success) {
+        isValid = true;
+      } else if (resetRes.status === 400 && !isValid) {
+        throw new Error(resetJson.error || 'رمز إعادة التعيين غير صحيح أو انتهت صلاحيته. يرجى طلب رمز جديد.');
       }
+    } catch (resetErr: any) {
+      if (resetErr?.message?.includes('رمز إعادة التعيين')) throw resetErr;
+      console.warn('Server password reset warning:', resetErr);
     }
 
     if (!isValid) {
       throw new Error('رمز إعادة التعيين غير صحيح أو انتهت صلاحيته. يرجى طلب رمز جديد.');
     }
 
-    if (!newPassword || newPassword.length < 8) {
-      throw new Error('يجب ألا تقل كلمة المرور الجديدة عن 8 أحرف.');
-    }
-
+    // Remove any legacy plaintext credential entry
     const credentials = JSON.parse(localStorage.getItem(STORAGE_KEYS.CREDENTIALS) || '{}');
-    credentials[normalizedEmail] = newPassword;
-    localStorage.setItem(STORAGE_KEYS.CREDENTIALS, JSON.stringify(credentials));
+    if (credentials[normalizedEmail]) {
+      delete credentials[normalizedEmail];
+      localStorage.setItem(STORAGE_KEYS.CREDENTIALS, JSON.stringify(credentials));
+    }
 
     delete resets[normalizedEmail];
     localStorage.setItem(STORAGE_KEYS.RESET_CODES, JSON.stringify(resets));
@@ -513,45 +899,97 @@ export class ApiService {
     return { success: true };
   }
 
-  // Change password for authenticated user
+  // Change password for authenticated user (verifies current password & owner bearer token)
   static async changePassword(email: string, currentPassword: string, newPassword: string): Promise<void> {
+    const current = this.getCurrentUser();
     const normalizedEmail = email.trim().toLowerCase();
-    const credentials = JSON.parse(localStorage.getItem(STORAGE_KEYS.CREDENTIALS) || '{}');
-
-    if (credentials[normalizedEmail] && credentials[normalizedEmail] !== currentPassword) {
-      throw new Error('كلمة المرور الحالية غير صحيحة.');
+    if (!current || (current.email.trim().toLowerCase() !== normalizedEmail && current.role !== 'admin')) {
+      throw new Error('غير مصرح بتغيير كلمة المرور لحساب آخر.');
+    }
+    if (!currentPassword) {
+      throw new Error('يرجى إدخال كلمة المرور الحالية.');
     }
     if (!newPassword || newPassword.length < 8) {
       throw new Error('يجب ألا تقل كلمة المرور الجديدة عن 8 أحرف.');
     }
 
-    credentials[normalizedEmail] = newPassword;
-    localStorage.setItem(STORAGE_KEYS.CREDENTIALS, JSON.stringify(credentials));
+    const credentials = JSON.parse(localStorage.getItem(STORAGE_KEYS.CREDENTIALS) || '{}');
+    if (credentials[normalizedEmail] && credentials[normalizedEmail] !== currentPassword) {
+      throw new Error('كلمة المرور الحالية غير صحيحة.');
+    }
+
+    const authHeaders = await this.getAuthBearerHeader();
+    try {
+      const syncRes = await fetch('/api/auth/sync-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          oldEmail: normalizedEmail,
+          currentPassword,
+          newPassword
+        })
+      });
+      const syncData = await syncRes.json().catch(() => ({}));
+      if (syncRes.status === 401 || syncRes.status === 403) {
+        throw new Error(syncData.error || 'كلمة المرور الحالية غير صحيحة.');
+      }
+      if (syncRes.ok && syncData.sessionToken) {
+        this.serverSessionToken = syncData.sessionToken;
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('كلمة المرور') || err?.message?.includes('غير مصرح')) {
+        throw err;
+      }
+    }
+
+    await FirebaseService.syncPasswordChange(newPassword);
+
+    if (credentials[normalizedEmail]) {
+      delete credentials[normalizedEmail];
+      localStorage.setItem(STORAGE_KEYS.CREDENTIALS, JSON.stringify(credentials));
+    }
   }
 
   // =========================================================================
   // Readings CRUD (Strictly Per-User Isolated)
   // =========================================================================
   static async getReadings(userId?: string): Promise<Reading[]> {
-    const targetUserId = userId || this.getCurrentUser()?.id;
+    const current = this.getCurrentUser();
+    if (!current) return [];
+    const targetUserId = userId || current.id;
     if (!targetUserId || DEMO_USER_IDS.has(targetUserId)) return [];
+    if (targetUserId !== current.id && current.role !== 'admin') return [];
 
-    // For Firebase-authenticated users, Firestore is the source of truth
+    const allLocal: Reading[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.READINGS) || '[]');
+    const localForUser = allLocal.filter(r => r.userId === targetUserId);
+
+    // For Firebase-authenticated users, Firestore is the source of truth + syncs any offline local logs
     if (FirebaseService.isFirebaseAuthenticatedUser(targetUserId)) {
       try {
         const fbReadings = await FirebaseService.getReadings(targetUserId);
-        return fbReadings
+        const fbIds = new Set(fbReadings.map(r => r.id));
+        const unsyncedLocal = localForUser.filter(r => !fbIds.has(r.id));
+
+        if (unsyncedLocal.length > 0) {
+          await Promise.all(
+            unsyncedLocal.map(r => FirebaseService.addReading(targetUserId, r).catch(() => {}))
+          );
+        }
+
+        const merged = [...fbReadings, ...unsyncedLocal]
           .filter(r => r.userId === targetUserId)
           .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime());
+
+        this.cacheReadingsForUser(targetUserId, merged);
+        return merged;
       } catch {
         // Fall through to strictly-filtered local storage on network failure
       }
     }
 
-    const all: Reading[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.READINGS) || '[]');
-    return all
-      .filter(r => r.userId === targetUserId)
-      .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime());
+    return localForUser.sort(
+      (a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime()
+    );
   }
 
   static async addReading(data: {
@@ -611,10 +1049,16 @@ export class ApiService {
     if (!currentUser) throw new Error('Unauthenticated user.');
 
     const all: Reading[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.READINGS) || '[]');
-    const index = all.findIndex(r => r.id === id);
-    if (index === -1) throw new Error('Reading not found');
+    let index = all.findIndex(r => r.id === id);
+    let existingRecord: Reading | null = index !== -1 ? all[index] : null;
 
-    const ownerUserId = all[index].userId;
+    // If not in local cache yet (e.g., synced from another device), load directly from Firestore
+    if (!existingRecord && FirebaseService.isFirebaseAuthenticatedUser(currentUser.id)) {
+      existingRecord = await FirebaseService.getReading(currentUser.id, id).catch(() => null);
+    }
+    if (!existingRecord) throw new Error('Reading not found');
+
+    const ownerUserId = existingRecord.userId;
     if (ownerUserId !== currentUser.id && currentUser.role !== 'admin') {
       throw new Error('Unauthorized to modify this reading');
     }
@@ -623,8 +1067,8 @@ export class ApiService {
     const safeUpdates: Partial<Reading> = { ...updates, userId: ownerUserId };
 
     if (safeUpdates.glucoseValue !== undefined || safeUpdates.measurementTiming !== undefined) {
-      const val = safeUpdates.glucoseValue ?? all[index].glucoseValue;
-      const timing = safeUpdates.measurementTiming ?? all[index].measurementTiming;
+      const val = safeUpdates.glucoseValue ?? existingRecord.glucoseValue;
+      const timing = safeUpdates.measurementTiming ?? existingRecord.measurementTiming;
       const interp = interpretGlucoseReading(val, timing);
       safeUpdates.interpretation = {
         category: interp.category,
@@ -634,16 +1078,22 @@ export class ApiService {
       };
     }
 
-    all[index] = { ...all[index], ...safeUpdates };
+    const updatedRecord: Reading = { ...existingRecord, ...safeUpdates };
+
+    if (index !== -1) {
+      all[index] = updatedRecord;
+    } else {
+      all.push(updatedRecord);
+    }
     localStorage.setItem(STORAGE_KEYS.READINGS, JSON.stringify(all));
 
     try {
-      await FirebaseService.addReading(ownerUserId, all[index]);
+      await FirebaseService.addReading(ownerUserId, updatedRecord);
     } catch {
       // Fallback
     }
 
-    return all[index];
+    return updatedRecord;
   }
 
   static async deleteReading(id: string): Promise<void> {
@@ -696,8 +1146,11 @@ export class ApiService {
   }
 
   static async getLatestRiskAssessment(userId?: string): Promise<RiskAssessment | null> {
-    const target = userId || this.getCurrentUser()?.id;
+    const current = this.getCurrentUser();
+    if (!current) return null;
+    const target = userId || current.id;
     if (!target || DEMO_USER_IDS.has(target)) return null;
+    if (target !== current.id && current.role !== 'admin') return null;
 
     if (FirebaseService.isFirebaseAuthenticatedUser(target)) {
       try {
@@ -716,8 +1169,11 @@ export class ApiService {
   }
 
   static async getRiskHistory(userId?: string): Promise<RiskAssessment[]> {
-    const target = userId || this.getCurrentUser()?.id;
+    const current = this.getCurrentUser();
+    if (!current) return [];
+    const target = userId || current.id;
     if (!target || DEMO_USER_IDS.has(target)) return [];
+    if (target !== current.id && current.role !== 'admin') return [];
 
     if (FirebaseService.isFirebaseAuthenticatedUser(target)) {
       try {
@@ -737,8 +1193,10 @@ export class ApiService {
   // Per-User Chat History Helpers
   // =========================================================================
   static getUserChatMessages(userId?: string): ChatMessage[] {
-    const target = userId || this.getCurrentUser()?.id;
-    if (!target) return [];
+    const current = this.getCurrentUser();
+    if (!current) return [];
+    const target = userId || current.id;
+    if (!target || (target !== current.id && current.role !== 'admin')) return [];
     try {
       const raw = localStorage.getItem(`${STORAGE_KEYS.CHAT_MESSAGES}_${target}`);
       return raw ? JSON.parse(raw) : [];
@@ -748,7 +1206,8 @@ export class ApiService {
   }
 
   static saveUserChatMessages(userId: string, messages: ChatMessage[]): void {
-    if (!userId) return;
+    const current = this.getCurrentUser();
+    if (!current || !userId || (userId !== current.id && current.role !== 'admin')) return;
     localStorage.setItem(`${STORAGE_KEYS.CHAT_MESSAGES}_${userId}`, JSON.stringify(messages.slice(-100)));
   }
 
@@ -873,9 +1332,9 @@ export class ApiService {
   }
 
   // =========================================================================
-  // Admin APIs (Real Data Only)
+  // Admin APIs (Real Cloud Firestore + Server Sync + Full CRUD)
   // =========================================================================
-  static async getAdminUsers(): Promise<User[]> {
+  static async getAdminUsers(adminToken?: string | null): Promise<User[]> {
     const localUsers: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]')
       .filter((u: User) => !isDemoUserRecord(u));
 
@@ -883,33 +1342,182 @@ export class ApiService {
     try {
       fbUsers = await FirebaseService.getAllUsers();
     } catch {
-      // Non-Firebase admin fallback
+      // Non-Firebase fallback
     }
 
-    const merged = new Map<string, User>();
-    for (const u of localUsers) merged.set(u.id, u);
-    for (const u of fbUsers) merged.set(u.id, u);
-    return Array.from(merged.values()).sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
+    let serverUsers: User[] = [];
+    let promotedSet = new Set<string>();
+    let demotedSet = new Set<string>();
+    let deletedSet = new Set<string>();
+    try {
+      const headers: Record<string, string> = {};
+      if (adminToken) {
+        headers['Authorization'] = `Bearer ${adminToken}`;
+      } else {
+        const idToken = await FirebaseService.getCurrentIdToken();
+        if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
+      }
+      if (headers['Authorization']) {
+        const res = await fetch('/api/admin/users', { headers });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data?.users)) {
+            serverUsers = data.users as User[];
+          }
+          if (Array.isArray(data?.promotedAdmins)) {
+            promotedSet = new Set(data.promotedAdmins.map((e: string) => e.trim().toLowerCase()));
+          }
+          if (Array.isArray(data?.demotedAdmins)) {
+            demotedSet = new Set(data.demotedAdmins.map((e: string) => e.trim().toLowerCase()));
+          }
+          if (Array.isArray(data?.deletedUsers)) {
+            deletedSet = new Set(data.deletedUsers.map((e: string) => e.trim().toLowerCase()));
+          }
+        }
+      }
+    } catch {
+      // Fallback to Cloud Firestore + local
+    }
+
+    const isDeletedRecord = (u: { id?: string; email?: string }) => {
+      const emailKey = (u.email || '').trim().toLowerCase();
+      const idKey = (u.id || '').trim().toLowerCase();
+      return (emailKey && deletedSet.has(emailKey)) || (idKey && deletedSet.has(idKey));
+    };
+
+    const resolveEffectiveRole = (emailKey: string, candidateRole?: 'admin' | 'user', fromCloud = false): 'admin' | 'user' => {
+      // Explicit server promotion / demotion takes priority for immediate feedback
+      if (promotedSet.has(emailKey) && !demotedSet.has(emailKey)) return 'admin';
+      if (demotedSet.has(emailKey) && !promotedSet.has(emailKey)) {
+        // Only treat as admin if Cloud Firestore explicitly re-promoted them
+        return fromCloud && candidateRole === 'admin' ? 'admin' : 'user';
+      }
+      if (fromCloud) {
+        return candidateRole === 'admin' ? 'admin' : 'user';
+      }
+      return candidateRole === 'admin' ? 'admin' : 'user';
+    };
+
+    // Always ensure core system accounts appear unless explicitly deleted
+    const now = new Date().toISOString();
+    const defaultFixed: User[] = [
+      {
+        id: 'Iilw69fCX9QEJxJc3wXf5vKUmBj2',
+        name: 'مدير النظام (الحساب الرئيسي)',
+        email: 'admin@omar.com',
+        role: demotedSet.has('admin@omar.com') ? 'user' : 'admin',
+        age: 30,
+        height: 175,
+        weight: 75,
+        familyHistory: false,
+        physicalActivity: 'moderate',
+        smokingStatus: 'never',
+        preferredLanguage: 'ar',
+        emailVerified: true,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: now
+      },
+      {
+        id: 'usr_test_omar',
+        name: 'عمر (حساب اختبار ثابت)',
+        email: 'test@omar.com',
+        role: promotedSet.has('test@omar.com') && !demotedSet.has('test@omar.com') ? 'admin' : 'user',
+        age: 30,
+        height: 175,
+        weight: 76,
+        familyHistory: false,
+        physicalActivity: 'moderate',
+        smokingStatus: 'never',
+        preferredLanguage: 'ar',
+        emailVerified: true,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: now
+      }
+    ];
+
+    // Merge cleanly by normalized email; ALWAYS preserve real Cloud Firestore UID & real cloud admin status
+    const fbUidByEmail = new Map<string, string>();
+    for (const f of fbUsers) {
+      if (f.email && f.id) fbUidByEmail.set(f.email.trim().toLowerCase(), f.id);
+    }
+
+    const mergedByEmail = new Map<string, User>();
+    for (const u of defaultFixed) {
+      if (!isDeletedRecord(u)) mergedByEmail.set(u.email.toLowerCase(), u);
+    }
+    for (const u of localUsers) {
+      if (isDeletedRecord(u)) continue;
+      const key = u.email.trim().toLowerCase();
+      if (!key) continue;
+      mergedByEmail.set(key, {
+        ...u,
+        id: fbUidByEmail.get(key) || u.id,
+        role: resolveEffectiveRole(key, u.role, false)
+      });
+    }
+    for (const u of serverUsers) {
+      if (isDeletedRecord(u)) continue;
+      const key = u.email.trim().toLowerCase();
+      if (!key) continue;
+      const prev = mergedByEmail.get(key);
+      mergedByEmail.set(key, {
+        ...(prev || {}),
+        ...u,
+        id: fbUidByEmail.get(key) || u.id || prev?.id || `usr_${Date.now()}`,
+        role: resolveEffectiveRole(key, u.role, false)
+      });
+    }
+    // Cloud Firestore is authoritative for real profile name, real UID, and real /admins/{uid} promotion/demotion
+    for (const u of fbUsers) {
+      if (isDeletedRecord(u)) continue;
+      const key = (u.email || '').trim().toLowerCase();
+      if (!key) continue;
+      const prev = mergedByEmail.get(key);
+      mergedByEmail.set(key, {
+        ...(prev || {}),
+        ...u,
+        id: u.id, // Real Cloud Firestore document UID
+        role: resolveEffectiveRole(key, u.role, true)
+      });
+    }
+
+    const sortedUsers = Array.from(mergedByEmail.values()).sort((a, b) => {
+      const rank = (email: string) => {
+        const e = email.toLowerCase();
+        if (e === 'admin@omar.com') return 0;
+        if (e === 'oa6265623@gmail.com') return 1;
+        if (e === 'test@omar.com') return 2;
+        return 3;
+      };
+      const diff = rank(a.email) - rank(b.email);
+      if (diff !== 0) return diff;
+      return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+    });
+
+    // Keep local cache synchronized so stale roles never bleed back into the UI
+    try {
+      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(sortedUsers));
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    return sortedUsers;
   }
 
-  static async getAdminStats(): Promise<{
+  static async getAdminStats(adminToken?: string | null): Promise<{
     totalUsers: number;
     totalReadings: number;
     totalAssessments: number;
     activeArticles: number;
   }> {
-    const users = await this.getAdminUsers();
+    const users = await this.getAdminUsers(adminToken);
     const localReadings: Reading[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.READINGS) || '[]');
     const localRisks: RiskAssessment[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.RISK_ASSESSMENTS) || '[]');
     const articles = await this.getArticles();
 
-    // Count real readings (also include Firestore readings for current admin if signed in)
     let totalReadings = localReadings.filter(r => !DEMO_USER_IDS.has(r.userId)).length;
     let totalAssessments = localRisks.filter(r => !DEMO_USER_IDS.has(r.userId)).length;
 
-    // If admin is signed in via Firebase, aggregate Firestore counts per user
     try {
       const fbUsers = await FirebaseService.getAllUsers();
       if (fbUsers.length > 0) {
@@ -939,44 +1547,195 @@ export class ApiService {
     };
   }
 
-  static async updateAdminUserRole(userId: string, role: 'user' | 'admin'): Promise<void> {
+  static async updateAdminUserRole(
+    userId: string,
+    role: 'user' | 'admin',
+    email?: string,
+    adminToken?: string | null,
+    targetUser?: User
+  ): Promise<void> {
+    const current = this.getCurrentUser();
+    if (!current || current.role !== 'admin') {
+      throw new Error('غير مصرح: ترقية أو تنزيل الحسابات مقتصرة على الأدمن فقط.');
+    }
+
     const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
-    const target = users.find(u => u.id === userId);
-    if (target) {
-      target.role = role;
-      target.updatedAt = new Date().toISOString();
-      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
-      try {
-        await FirebaseService.saveUserProfile(target);
-      } catch {
-        // Local only
+    const target = targetUser || users.find(u => u.id === userId || (email && u.email.toLowerCase() === email.toLowerCase()));
+    const targetEmail = (email || target?.email || '').trim().toLowerCase();
+    const isSelfDemote =
+      role === 'user' &&
+      Boolean(
+        current &&
+          (current.id === userId || (targetEmail && current.email?.trim().toLowerCase() === targetEmail))
+      );
+
+    const syncServerRole = async () => {
+      if (!targetEmail) return;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (adminToken) {
+        headers['Authorization'] = `Bearer ${adminToken}`;
+      } else {
+        const idToken = await FirebaseService.getCurrentIdToken();
+        if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
       }
+
+      const res = await fetch('/api/admin/users/role', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          email: targetEmail,
+          role,
+          userId,
+          name: target?.name || ''
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || 'تعذر تحديث صلاحية المستخدم على الخادم.');
+      }
+    };
+
+    const syncCloudRole = async () => {
+      if (userId && !userId.startsWith('usr_test_')) {
+        await FirebaseService.setUserAdminRole(userId, targetEmail, role, target);
+      }
+    };
+
+    // When an admin demotes themselves, update the server BEFORE revoking their Cloud Firestore admin doc
+    if (isSelfDemote) {
+      await syncServerRole();
+      await syncCloudRole();
+    } else {
+      await syncCloudRole();
+      await syncServerRole();
+    }
+
+    // Sync local cache immediately
+    const localIdx = users.findIndex(u => u.id === userId || (targetEmail && u.email.toLowerCase() === targetEmail));
+    if (localIdx !== -1) {
+      users[localIdx].role = role;
+      users[localIdx].updatedAt = new Date().toISOString();
+      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
     }
   }
 
-  static async deleteAdminUser(userId: string): Promise<void> {
-    const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
-    const target = users.find(u => u.id === userId);
+  static async updateAdminUserName(
+    userId: string,
+    newName: string,
+    email?: string,
+    adminToken?: string | null,
+    targetUser?: User
+  ): Promise<void> {
+    const cleanName = newName.trim().slice(0, 100);
+    if (!cleanName) {
+      throw new Error('يرجى إدخال اسم صالح للمستخدم.');
+    }
 
-    const filteredUsers = users.filter(u => u.id !== userId);
+    const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+    const target = targetUser || users.find(u => u.id === userId || (email && u.email.toLowerCase() === email.toLowerCase()));
+    const targetEmail = (email || target?.email || '').trim().toLowerCase();
+
+    // 1. Update display name directly in Cloud Firestore `/users/{uid}`
+    if (userId) {
+      await FirebaseService.updateUserNameByAdmin(userId, cleanName, target);
+    }
+
+    // 2. Sync name update to Express server registry
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (adminToken) {
+      headers['Authorization'] = `Bearer ${adminToken}`;
+    } else {
+      const idToken = await FirebaseService.getCurrentIdToken();
+      if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
+    }
+
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(userId || targetEmail)}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({
+        id: userId,
+        email: targetEmail,
+        name: cleanName
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'تعذر تعديل اسم المستخدم على الخادم.');
+    }
+
+    // 3. Sync local cache
+    const localIdx = users.findIndex(u => u.id === userId || (targetEmail && u.email.toLowerCase() === targetEmail));
+    if (localIdx !== -1) {
+      users[localIdx].name = cleanName;
+      users[localIdx].updatedAt = new Date().toISOString();
+      localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
+    }
+  }
+
+  static async deleteAdminUser(userId: string, adminToken?: string | null, email?: string): Promise<void> {
+    const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
+    const target = users.find(u => u.id === userId || (email && u.email.toLowerCase() === email.toLowerCase()));
+    const targetEmail = (email || target?.email || '').trim().toLowerCase();
+    const current = this.getCurrentUser();
+    const isDeletingSelf = Boolean(
+      current &&
+        (current.id === userId || (targetEmail && current.email?.trim().toLowerCase() === targetEmail))
+    );
+
+    const deleteFromCloud = async () => {
+      if (userId && !userId.startsWith('usr_test_')) {
+        await FirebaseService.deleteUserData(userId, targetEmail);
+      }
+    };
+
+    const deleteFromServer = async () => {
+      const headers: Record<string, string> = {};
+      if (adminToken) {
+        headers['Authorization'] = `Bearer ${adminToken}`;
+      } else {
+        const idToken = await FirebaseService.getCurrentIdToken();
+        if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
+      }
+      if (headers['Authorization']) {
+        const queryStr = targetEmail ? `?email=${encodeURIComponent(targetEmail)}` : '';
+        const delRes = await fetch(`/api/admin/users/${encodeURIComponent(userId || targetEmail)}${queryStr}`, {
+          method: 'DELETE',
+          headers
+        });
+        if (!delRes.ok) {
+          const errData = await delRes.json().catch(() => ({}));
+          throw new Error(errData.error || 'تعذر حذف الحساب من الخادم.');
+        }
+      }
+    };
+
+    // When an admin deletes themselves, remove on server BEFORE purging Cloud Firestore + Firebase Auth session
+    if (isDeletingSelf) {
+      await deleteFromServer();
+      await deleteFromCloud();
+    } else {
+      await deleteFromCloud();
+      await deleteFromServer();
+    }
+
+    // 3. Purge all local caches
+    const filteredUsers = users.filter(u => u.id !== userId && (!targetEmail || u.email.toLowerCase() !== targetEmail));
     localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(filteredUsers));
 
-    if (target?.email) {
-      const normalizedEmail = target.email.trim().toLowerCase();
+    if (targetEmail) {
       const creds = JSON.parse(localStorage.getItem(STORAGE_KEYS.CREDENTIALS) || '{}');
-      delete creds[normalizedEmail];
+      delete creds[targetEmail];
       localStorage.setItem(STORAGE_KEYS.CREDENTIALS, JSON.stringify(creds));
 
       const vCodes = JSON.parse(localStorage.getItem(STORAGE_KEYS.VERIFICATION_CODES) || '{}');
-      delete vCodes[normalizedEmail];
+      delete vCodes[targetEmail];
       localStorage.setItem(STORAGE_KEYS.VERIFICATION_CODES, JSON.stringify(vCodes));
 
       const rCodes = JSON.parse(localStorage.getItem(STORAGE_KEYS.RESET_CODES) || '{}');
-      delete rCodes[normalizedEmail];
+      delete rCodes[targetEmail];
       localStorage.setItem(STORAGE_KEYS.RESET_CODES, JSON.stringify(rCodes));
     }
 
-    // Purge all user-bound readings, risk assessments, chat history, and unit prefs
     const readings: Reading[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.READINGS) || '[]');
     localStorage.setItem(STORAGE_KEYS.READINGS, JSON.stringify(readings.filter(r => r.userId !== userId)));
 
@@ -985,30 +1744,32 @@ export class ApiService {
 
     localStorage.removeItem(`${STORAGE_KEYS.CHAT_MESSAGES}_${userId}`);
     localStorage.removeItem(`preferred_glucose_unit_${userId}`);
-
-    try {
-      await FirebaseService.deleteUserData(userId);
-    } catch {
-      // Non-Firebase user
-    }
   }
 
   /**
    * Clean Database for Production Launch:
-   * Deletes all non-admin test accounts, all local readings, all risk assessments,
-   * and optionally clears Firestore readings/assessments for all users.
+   * Deletes all non-fixed registered user accounts, readings, and assessments while preserving
+   * the Primary Admin and Fixed Test Account.
    */
-  static async cleanDatabaseForProduction(keepCurrentUserId?: string): Promise<{
+  static async cleanDatabaseForProduction(keepCurrentUserId?: string, adminToken?: string | null): Promise<{
     deletedUsers: number;
     deletedReadings: number;
     deletedAssessments: number;
   }> {
-    const allUsers = await this.getAdminUsers();
+    const allUsers = await this.getAdminUsers(adminToken);
     let deletedUsers = 0;
 
     for (const u of allUsers) {
-      if (u.id === keepCurrentUserId) {
-        // Clear current admin's own test readings & assessments too, while keeping their profile
+      const emailLower = u.email.trim().toLowerCase();
+      if (
+        u.id === keepCurrentUserId ||
+        u.id === 'admin_primary' ||
+        u.id === 'Iilw69fCX9QEJxJc3wXf5vKUmBj2' ||
+        u.id === 'usr_test_omar' ||
+        emailLower === 'admin@omar.com' ||
+        emailLower === 'oa6265623@gmail.com' ||
+        emailLower === 'test@omar.com'
+      ) {
         try {
           const rds = await FirebaseService.getReadings(u.id);
           await Promise.all(rds.map(r => FirebaseService.deleteReading(u.id, r.id)));
@@ -1017,7 +1778,7 @@ export class ApiService {
         }
         continue;
       }
-      await this.deleteAdminUser(u.id);
+      await this.deleteAdminUser(u.id, adminToken, u.email);
       deletedUsers++;
     }
 
@@ -1053,22 +1814,92 @@ export class ApiService {
     return saved;
   }
 
-  // User Profile
+  // User Profile (Supports updating name, email, and biometrics — owner-verified & synced with server + Cloud Firestore)
   static async updateProfile(userId: string, updates: Partial<User>): Promise<User> {
+    const current = this.getCurrentUser();
+    if (!current || (current.id !== userId && current.role !== 'admin')) {
+      throw new Error('غير مصرح بتعديل بيانات مستخدم آخر.');
+    }
+
     const users: User[] = JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS) || '[]');
     const index = users.findIndex(u => u.id === userId);
 
-    const current = this.getCurrentUser();
     const baseUser = index !== -1 ? users[index] : current;
     if (!baseUser || baseUser.id !== userId) throw new Error('User not found');
+
+    const oldEmail = baseUser.email.trim().toLowerCase();
+    let nextEmail = oldEmail;
+
+    if (typeof updates.email === 'string') {
+      const candidate = updates.email.trim().toLowerCase();
+      if (!candidate || !candidate.includes('@')) {
+        throw new Error('يرجى إدخال بريد إلكتروني صحيح.');
+      }
+      if (candidate !== oldEmail) {
+        if (oldEmail === 'admin@omar.com' || oldEmail === 'test@omar.com') {
+          throw new Error('لا يمكن تغيير البريد الإلكتروني لحسابات النظام الثابتة.');
+        }
+        if (candidate === 'admin@omar.com' || candidate === 'test@omar.com') {
+          throw new Error('هذا البريد محجوز لحسابات النظام.');
+        }
+        if (users.some(u => u.id !== userId && u.email.trim().toLowerCase() === candidate)) {
+          throw new Error('هذا البريد الإلكتروني مستخدم بالفعل لحساب آخر.');
+        }
+        nextEmail = candidate;
+      }
+    }
 
     const updatedUser: User = {
       ...baseUser,
       ...updates,
       id: userId,
+      email: nextEmail,
       role: baseUser.role, // Prevent privilege escalation via profile edit
       updatedAt: new Date().toISOString()
     };
+
+    // Migrate local credentials map if email changed
+    if (nextEmail !== oldEmail) {
+      const credentials = JSON.parse(localStorage.getItem(STORAGE_KEYS.CREDENTIALS) || '{}');
+      if (credentials[oldEmail]) {
+        credentials[nextEmail] = credentials[oldEmail];
+        delete credentials[oldEmail];
+        localStorage.setItem(STORAGE_KEYS.CREDENTIALS, JSON.stringify(credentials));
+      }
+    }
+
+    // Sync profile changes to server registry with owner Bearer authentication
+    const authHeaders = await this.getAuthBearerHeader();
+    try {
+      const syncRes = await fetch('/api/auth/sync-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          oldEmail,
+          email: nextEmail,
+          name: updatedUser.name,
+          age: updatedUser.age,
+          height: updatedUser.height,
+          weight: updatedUser.weight,
+          familyHistory: updatedUser.familyHistory,
+          physicalActivity: updatedUser.physicalActivity,
+          smokingStatus: updatedUser.smokingStatus
+        })
+      });
+      const syncData = await syncRes.json().catch(() => ({}));
+      if (!syncRes.ok) {
+        if (syncRes.status === 409) {
+          throw new Error(syncData.error || 'هذا البريد الإلكتروني مستخدم بالفعل لحساب آخر.');
+        }
+        if (syncRes.status === 403) {
+          throw new Error(syncData.error || 'غير مصرح بتعديل بيانات مستخدم آخر.');
+        }
+      } else if (syncData.sessionToken) {
+        this.serverSessionToken = syncData.sessionToken;
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('مستخدم بالفعل') || err?.message?.includes('غير مصرح')) throw err;
+    }
 
     if (index !== -1) {
       users[index] = updatedUser;
@@ -1076,17 +1907,27 @@ export class ApiService {
       users.push(updatedUser);
     }
     localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users));
-    
-    if (current?.id === userId) {
+
+    // Sync updated profile directly to Cloud Firestore when Firebase-authenticated
+    try {
+      await FirebaseService.saveUserProfile(updatedUser);
+    } catch {
+      // Non-blocking fallback for local-only sessions
+    }
+
+    if (current.id === userId) {
       this.setCurrentUser(updatedUser);
     }
     return updatedUser;
   }
 
   static async deleteUserAccount(userId: string): Promise<void> {
-    await this.deleteAdminUser(userId);
     const current = this.getCurrentUser();
-    if (current?.id === userId) {
+    if (!current || (current.id !== userId && current.role !== 'admin')) {
+      throw new Error('غير مصرح بحذف حساب مستخدم آخر.');
+    }
+    await this.deleteAdminUser(userId);
+    if (current.id === userId) {
       this.setCurrentUser(null);
     }
   }

@@ -66,32 +66,32 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, onOpenEmer
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between">
       
       {/* Hero Section */}
-      <section className="relative overflow-hidden pt-12 pb-16 lg:pt-20 lg:pb-24 border-b border-slate-200 bg-gradient-to-b from-white via-slate-50/60 to-slate-50">
+      <section className="relative overflow-hidden pt-14 pb-18 lg:pt-20 lg:pb-24 border-b border-slate-200 bg-gradient-to-b from-white via-slate-50/70 to-slate-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          
+
           <div className="text-center max-w-3xl mx-auto">
-            {/* Academic Badge */}
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-teal-50 border border-teal-200/80 text-teal-800 text-xs font-semibold mb-6 shadow-xs">
-              <Sparkles className="w-4 h-4 text-teal-600" />
+            {/* Eyebrow label — clean typographic hierarchy without pill box clutter */}
+            <p className="inline-flex items-center justify-center gap-2 text-teal-700 text-xs sm:text-sm font-bold mb-5 leading-normal">
+              <Sparkles className="w-4 h-4 text-teal-600 shrink-0" />
               <span>{t.landing.heroBadge}</span>
-            </div>
+            </p>
 
             {/* Main Headline */}
-            <h1 className="text-3xl sm:text-5xl font-extrabold text-slate-900 tracking-tight leading-tight sm:leading-tight mb-6">
+            <h1 className="text-3xl sm:text-5xl font-extrabold text-slate-900 leading-[1.4] sm:leading-[1.35] mb-6">
               {t.landing.heroTitle}
             </h1>
 
             {/* Subtitle */}
-            <p className="text-base sm:text-lg text-slate-600 leading-relaxed mb-8">
+            <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-2xl mx-auto mb-9">
               {t.landing.heroDesc}
             </p>
 
             {/* CTA Buttons */}
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-4 mb-10">
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 mb-12">
               {isAuthenticated ? (
                 <button
                   onClick={() => onNavigate('dashboard')}
-                  className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm shadow-md shadow-teal-600/20 hover:shadow-lg transition flex items-center justify-center gap-2 group"
+                  className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm shadow-md shadow-teal-600/20 hover:shadow-lg transition flex items-center justify-center gap-2 group"
                 >
                   <span>{t.landing.viewDashboardBtn}</span>
                   <ArrowRight className={`w-4 h-4 group-hover:translate-x-1 transition-transform ${isRtl ? 'rotate-180' : ''}`} />
@@ -100,14 +100,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, onOpenEmer
                 <>
                   <button
                     onClick={() => onNavigate('register')}
-                    className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm shadow-md shadow-teal-600/20 hover:shadow-lg transition flex items-center justify-center gap-2 group"
+                    className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm shadow-md shadow-teal-600/20 hover:shadow-lg transition flex items-center justify-center gap-2 group"
                   >
                     <span>{t.landing.startBtn}</span>
                     <ArrowRight className={`w-4 h-4 group-hover:translate-x-1 transition-transform ${isRtl ? 'rotate-180' : ''}`} />
                   </button>
                   <button
                     onClick={() => onNavigate('login')}
-                    className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-bold text-sm border border-slate-300 shadow-xs hover:shadow-sm transition"
+                    className="w-full sm:w-auto px-7 py-3.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-bold text-sm border border-slate-300 shadow-xs hover:shadow-sm transition"
                   >
                     {t.nav.login}
                   </button>
@@ -116,14 +116,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, onOpenEmer
 
               <button
                 onClick={onOpenEmergency}
-                className="w-full sm:w-auto px-5 py-3.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-sm border border-rose-200 transition flex items-center justify-center gap-2"
+                className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-sm border border-rose-200 transition flex items-center justify-center gap-2"
               >
                 <span>{isRtl ? 'إرشادات الطوارئ السريعة' : 'Emergency Guidelines'}</span>
               </button>
             </div>
 
             {/* Educational Disclaimer Banner */}
-            <div className="max-w-2xl mx-auto">
+            <div className="max-w-2xl mx-auto text-start">
               <DisclaimerBanner full={true} />
             </div>
           </div>
@@ -132,14 +132,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, onOpenEmer
       </section>
 
       {/* Feature Grid Section */}
-      <section className="py-16 bg-white border-b border-slate-200">
+      <section className="py-16 sm:py-20 bg-white border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          
+
           <div className="text-center max-w-2xl mx-auto mb-12">
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 leading-snug">
               {t.landing.keyPillars}
             </h2>
-            <p className="text-sm sm:text-base text-slate-500 mt-2">
+            <p className="text-sm sm:text-base text-slate-500 mt-3 leading-relaxed">
               {isRtl
                 ? 'ست ركائز هندسية صممت وفق معايير المعلوماتية الطبية لضمان سلامة المريض ودقة التقدير.'
                 : 'Six core architectural pillars built according to clinical informatics standards for patient safety and estimation transparency.'}
@@ -152,25 +152,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, onOpenEmer
               return (
                 <div
                   key={idx}
-                  className="bg-slate-50/70 hover:bg-white border border-slate-200/80 hover:border-teal-300 rounded-2xl p-6 transition-all duration-200 hover:shadow-md flex flex-col justify-between group"
+                  className="bg-slate-50/60 hover:bg-white border border-slate-200/80 hover:border-teal-300 rounded-2xl p-6 sm:p-7 transition-all duration-200 hover:shadow-md flex flex-col gap-4 group"
                 >
-                  <div>
-                    <div className="flex items-center justify-between mb-4">
-                      <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-teal-600 shadow-xs group-hover:scale-105 transition-transform">
-                        <Icon className="w-5 h-5" />
-                      </div>
-                      <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-100">
-                        {feat.tag}
-                      </span>
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-11 h-11 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center shrink-0 group-hover:bg-teal-600 group-hover:text-white transition-colors">
+                      <Icon className="w-5 h-5" />
                     </div>
-
-                    <h3 className="font-bold text-slate-900 text-base mb-2 group-hover:text-teal-700 transition-colors">
-                      {feat.title}
-                    </h3>
-                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                      {feat.desc}
-                    </p>
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold text-teal-700 leading-normal truncate">
+                        {feat.tag}
+                      </p>
+                      <h3 className="font-bold text-slate-900 text-base leading-snug group-hover:text-teal-700 transition-colors">
+                        {feat.title}
+                      </h3>
+                    </div>
                   </div>
+
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    {feat.desc}
+                  </p>
                 </div>
               );
             })}
@@ -180,14 +180,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, onOpenEmer
       </section>
 
       {/* How It Works Section */}
-      <section className="py-16 bg-slate-50 border-b border-slate-200">
+      <section className="py-16 sm:py-20 bg-slate-50 border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          
+
           <div className="text-center max-w-2xl mx-auto mb-12">
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 leading-snug">
               {t.landing.howItWorksTitle}
             </h2>
-            <p className="text-sm sm:text-base text-slate-500 mt-2">
+            <p className="text-sm sm:text-base text-slate-500 mt-3 leading-relaxed">
               {t.landing.howItWorksSubtitle}
             </p>
           </div>
@@ -199,14 +199,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate, onOpenEmer
               { title: t.landing.step3, desc: t.landing.step3Desc },
               { title: t.landing.step4, desc: t.landing.step4Desc },
             ].map((step, sIdx) => (
-              <div key={sIdx} className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">
-                <div className="w-8 h-8 rounded-lg bg-teal-600 text-white font-extrabold text-xs flex items-center justify-center mb-3">
+              <div key={sIdx} className="bg-white rounded-2xl p-6 border border-slate-200/90 shadow-xs flex flex-col gap-3">
+                <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-700 font-extrabold text-xs flex items-center justify-center font-mono">
                   0{sIdx + 1}
                 </div>
-                <h4 className="font-bold text-slate-900 text-sm mb-2">
+                <h4 className="font-bold text-slate-900 text-base leading-snug">
                   {step.title}
                 </h4>
-                <p className="text-xs text-slate-600 leading-relaxed">
+                <p className="text-sm text-slate-600 leading-relaxed">
                   {step.desc}
                 </p>
               </div>

@@ -84,7 +84,7 @@ export const EducationPage: React.FC = () => {
             <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md bg-teal-50 text-teal-700 inline-block mb-3">
               {isRtl ? selectedArticle.categoryLabelAr : selectedArticle.categoryLabelEn}
             </span>
-            <h2 className="text-xl sm:text-3xl font-extrabold text-slate-900 leading-tight">
+            <h2 className="text-xl sm:text-3xl font-extrabold text-slate-900 leading-snug">
               {isRtl ? selectedArticle.titleAr : selectedArticle.titleEn}
             </h2>
             <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500 mt-3">

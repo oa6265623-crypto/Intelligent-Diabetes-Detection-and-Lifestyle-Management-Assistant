@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useAuth, PRIMARY_ADMIN_EMAIL } from '../contexts/AuthContext';
 import { DisclaimerBanner } from '../components/DisclaimerBanner';
+import { EmailService } from '../services/emailService';
 import {
   LogIn, AlertCircle, ArrowRight,
   KeyRound, Mail, CheckCircle2, RefreshCw, X, ShieldCheck
@@ -24,13 +25,48 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [generalSuccess, setGeneralSuccess] = useState<string | null>(null);
 
-  // Dedicated Single-Admin Login / One-Time Setup State
+  // Dedicated Admin Login / First-Run Setup State
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [adminNeedsSetup, setAdminNeedsSetup] = useState(false);
+  const [adminEmailInput, setAdminEmailInput] = useState(PRIMARY_ADMIN_EMAIL);
   const [adminPassword, setAdminPassword] = useState('');
   const [adminConfirmPassword, setAdminConfirmPassword] = useState('');
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
+
+  // Show confirmation banner when returning from Supabase or SMTP email activation link
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const hashRaw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
+    const hashParams = new URLSearchParams(hashRaw);
+    const sbAccessToken = hashParams.get('access_token');
+    const activatedParam = params.get('activated') === '1';
+    const queryEmail = params.get('email');
+
+    if (sbAccessToken) {
+      EmailService.confirmSupabaseRedirect(sbAccessToken, queryEmail || undefined).then((res) => {
+        const finalEmail = res.email || queryEmail;
+        if (finalEmail) setEmail(finalEmail);
+        setGeneralSuccess(
+          isRtl
+            ? 'تم تفعيل حسابك عبر Supabase بنجاح! يمكنك الآن تسجيل الدخول بشكل طبيعي.'
+            : 'Your account has been activated via Supabase! You can now sign in normally.'
+        );
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+      return;
+    }
+
+    if (activatedParam) {
+      if (queryEmail) setEmail(queryEmail);
+      setGeneralSuccess(
+        isRtl
+          ? 'تم تفعيل حسابك عبر البريد الإلكتروني بنجاح! يمكنك الآن تسجيل الدخول بشكل طبيعي.'
+          : 'Your account has been activated via email! You can now sign in normally.'
+      );
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, [isRtl]);
 
   // Forgot Password Modal State
   const [showForgotModal, setShowForgotModal] = useState(false);
@@ -68,6 +104,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
 
   const openAdminAccess = async () => {
     setAdminError(null);
+    setAdminEmailInput(PRIMARY_ADMIN_EMAIL);
     setAdminPassword('');
     setAdminConfirmPassword('');
     setShowAdminModal(true);
@@ -98,10 +135,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
 
     setAdminLoading(true);
     try {
-      if (adminNeedsSetup) {
+      const targetEmail = (adminEmailInput || PRIMARY_ADMIN_EMAIL).trim().toLowerCase();
+      if (adminNeedsSetup && targetEmail === PRIMARY_ADMIN_EMAIL) {
         await setupAdminPassword(PRIMARY_ADMIN_EMAIL, adminPassword);
       } else {
-        await loginAsAdmin(PRIMARY_ADMIN_EMAIL, adminPassword);
+        await loginAsAdmin(targetEmail, adminPassword);
       }
       setShowAdminModal(false);
     } catch (err: any) {
@@ -335,7 +373,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
                 setGeneralSuccess(null);
                 try {
                   const res = await loginWithGoogle();
-                  if (!res.isAdmin) {
+                  if (!res.cancelled && !res.isAdmin) {
                     onNavigate('dashboard');
                   }
                 } catch (err: any) {
@@ -487,13 +525,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
             <form onSubmit={handleAdminSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  {isRtl ? 'بريد الأدمن الموحّد' : 'Unified Admin Email'}
+                  {isRtl ? 'البريد الإلكتروني للأدمن' : 'Admin Email'}
                 </label>
                 <input
                   type="email"
-                  value={PRIMARY_ADMIN_EMAIL}
-                  readOnly
-                  className="w-full px-3.5 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-xs sm:text-sm font-mono font-bold text-slate-700 cursor-not-allowed"
+                  value={adminEmailInput}
+                  onChange={(e) => setAdminEmailInput(e.target.value)}
+                  required
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm font-mono font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"
                   dir="ltr"
                 />
               </div>

@@ -12,7 +12,25 @@ export class EmailService {
   /**
    * Check SMTP configuration status
    */
-  static async checkStatus(): Promise<{ configured: boolean; service?: string; sender?: string; code?: string; error?: string }> {
+  static async checkStatus(): Promise<{
+    configured: boolean;
+    provider?: 'firebase' | 'supabase' | 'resend' | 'smtp' | 'none';
+    service?: string;
+    sender?: string | null;
+    host?: string;
+    port?: number;
+    firebaseEmailEnabled?: boolean;
+    supabaseConfigured?: boolean;
+    resendConfigured?: boolean;
+    smtpConfigured?: boolean;
+    hasSmtpUser?: boolean;
+    hasSmtpPass?: boolean;
+    passLength?: number;
+    looksLike16CharAppPassword?: boolean;
+    detectedMailKeys?: string[];
+    code?: string;
+    error?: string;
+  }> {
     try {
       const res = await fetch('/api/email/status');
       return await parseJsonSafe(res);
@@ -22,12 +40,41 @@ export class EmailService {
   }
 
   /**
-   * Send a test email to verify Gmail SMTP connection (Admin-only)
+   * Check if an email address has been activated via the clickable email link (Supabase or SMTP)
+   */
+  static async checkActivationStatus(email: string): Promise<{ activated: boolean }> {
+    try {
+      const res = await fetch(`/api/email/activation-status?email=${encodeURIComponent(email.trim().toLowerCase())}`);
+      const data = await parseJsonSafe(res);
+      return { activated: Boolean(data?.activated) };
+    } catch {
+      return { activated: false };
+    }
+  }
+
+  /**
+   * Confirm email activation when returning from a Supabase Auth confirmation redirect (#access_token=...)
+   */
+  static async confirmSupabaseRedirect(accessToken: string, email?: string): Promise<{ success: boolean; email?: string }> {
+    try {
+      const res = await fetch('/api/email/confirm-supabase', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accessToken, email }),
+      });
+      return await parseJsonSafe(res);
+    } catch {
+      return { success: false };
+    }
+  }
+
+  /**
+   * Send a test email to verify Supabase / Resend / Gmail SMTP connection (Admin-only)
    */
   static async sendTestEmail(
     toEmail?: string,
     adminToken?: string | null
-  ): Promise<{ success: boolean; messageId?: string; recipient?: string; code?: string; error?: string }> {
+  ): Promise<{ success: boolean; provider?: string; messageId?: string; recipient?: string; code?: string; error?: string }> {
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (adminToken) {
@@ -50,7 +97,7 @@ export class EmailService {
   }
 
   /**
-   * Send medical glucose monitoring summary report to doctor or patient email
+   * Send medical glucose monitoring summary report (with optional PDF + uploaded attachments)
    */
   static async sendReport(payload: {
     to: string;
@@ -59,7 +106,18 @@ export class EmailService {
     totalLogs: number;
     inRangePercent: number;
     notes?: string;
-  }): Promise<{ success: boolean; code?: string; error?: string }> {
+    recentReadings?: Array<{
+      recordedAt: string;
+      glucoseDisplay: string;
+      timing: string;
+      category: string;
+    }>;
+    attachments?: Array<{
+      filename: string;
+      contentBase64: string;
+      contentType?: string;
+    }>;
+  }): Promise<{ success: boolean; provider?: string; attachmentsCount?: number; code?: string; error?: string }> {
     try {
       const res = await fetch('/api/email/send-report', {
         method: 'POST',
@@ -73,18 +131,26 @@ export class EmailService {
   }
 
   /**
-   * Send account verification code
+   * Send account verification email (uses Supabase Auth Email when configured, falls back to Resend / SMTP)
    */
   static async sendVerificationCode(
     email: string,
     name?: string,
-    code?: string
-  ): Promise<{ success: boolean; code?: string; error?: string }> {
+    code?: string,
+    password?: string,
+    resend?: boolean
+  ): Promise<{ success: boolean; provider?: string; autoConfirmed?: boolean; code?: string; error?: string }> {
     try {
       const res = await fetch('/api/email/send-verification', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim().toLowerCase(), name, code: code?.trim() }),
+        body: JSON.stringify({
+          email: email.trim().toLowerCase(),
+          name,
+          code: code?.trim(),
+          password,
+          resend: Boolean(resend)
+        }),
       });
       return await parseJsonSafe(res);
     } catch (err: any) {
@@ -93,13 +159,13 @@ export class EmailService {
   }
 
   /**
-   * Send password reset code
+   * Send password reset email (uses Supabase Auth Recovery when configured, falls back to Resend / SMTP)
    */
   static async sendPasswordResetCode(
     email: string,
     name?: string,
     code?: string
-  ): Promise<{ success: boolean; code?: string; error?: string }> {
+  ): Promise<{ success: boolean; provider?: string; code?: string; error?: string }> {
     try {
       const res = await fetch('/api/email/send-reset-password', {
         method: 'POST',

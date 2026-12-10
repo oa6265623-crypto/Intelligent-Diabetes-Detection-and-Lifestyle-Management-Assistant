@@ -21,11 +21,13 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate }) => {
   const { user, updateProfile, changePassword, deleteAccount } = useAuth();
 
   const [name, setName] = useState(user?.name || '');
-  const [age, setAge] = useState(String(user?.age || 30));
-  const [height, setHeight] = useState(String(user?.height || 170));
-  const [weight, setWeight] = useState(String(user?.weight || 70));
+  const [email, setEmail] = useState(user?.email || '');
+  const [age, setAge] = useState(String(user?.age ?? 30));
+  const [height, setHeight] = useState(String(user?.height ?? 170));
+  const [weight, setWeight] = useState(String(user?.weight ?? 70));
   const [familyHistory, setFamilyHistory] = useState<boolean>(user?.familyHistory ?? false);
-  const [physicalActivity, setPhysicalActivity] = useState(user?.physicalActivity || 'light');
+  const [physicalActivity, setPhysicalActivity] = useState(user?.physicalActivity || 'moderate');
+  const [smokingStatus, setSmokingStatus] = useState<'never' | 'former' | 'current'>(user?.smokingStatus || 'never');
 
   // Password state
   const [currPassword, setCurrPassword] = useState('');
@@ -36,40 +38,53 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate }) => {
 
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Sync form state whenever the authenticated user changes
+  // Sync form state whenever the authenticated user changes (including auto-sync from readings/assessments)
   useEffect(() => {
     if (user) {
       setName(user.name || '');
-      setAge(String(user.age || 30));
-      setHeight(String(user.height || 170));
-      setWeight(String(user.weight || 70));
+      setEmail(user.email || '');
+      setAge(String(user.age ?? 30));
+      setHeight(String(user.height ?? 170));
+      setWeight(String(user.weight ?? 70));
       setFamilyHistory(Boolean(user.familyHistory));
-      setPhysicalActivity(user.physicalActivity || 'light');
+      setPhysicalActivity(user.physicalActivity || 'moderate');
+      setSmokingStatus(user.smokingStatus || 'never');
     }
   }, [user]);
 
   if (!user) return null;
 
+  const isFixedSystemAccount =
+    user.email?.trim().toLowerCase() === 'admin@omar.com' ||
+    user.email?.trim().toLowerCase() === 'test@omar.com';
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
     setSaveSuccess(false);
+    setSaveError('');
     try {
+      const parsedAge = parseFloat(age);
+      const parsedHeightVal = parseFloat(height);
+      const parsedWeightVal = parseFloat(weight);
       await updateProfile({
         name: name.trim(),
-        age: parseInt(age) || user.age,
-        height: parseFloat(height) || user.height,
-        weight: parseFloat(weight) || user.weight,
+        email: isFixedSystemAccount ? user.email : email.trim().toLowerCase(),
+        age: Number.isFinite(parsedAge) && parsedAge >= 0 ? Math.round(parsedAge) : user.age,
+        height: Number.isFinite(parsedHeightVal) && parsedHeightVal >= 0 ? parsedHeightVal : user.height,
+        weight: Number.isFinite(parsedWeightVal) && parsedWeightVal >= 0 ? parsedWeightVal : user.weight,
         familyHistory,
-        physicalActivity: physicalActivity as 'sedentary' | 'light' | 'moderate' | 'active'
+        physicalActivity: physicalActivity as 'sedentary' | 'light' | 'moderate' | 'active',
+        smokingStatus
       });
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setSaveError(err?.message || (isRtl ? 'تعذر حفظ التعديلات' : 'Failed to save changes'));
     } finally {
       setIsSaving(false);
     }
@@ -107,7 +122,11 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate }) => {
     }
   };
 
-  const bmi = (parseFloat(weight) / Math.pow(parseFloat(height) / 100, 2)).toFixed(1);
+  const parsedHeight = parseFloat(height);
+  const parsedWeight = parseFloat(weight);
+  const bmi = parsedHeight > 0 && parsedWeight > 0
+    ? (parsedWeight / Math.pow(parsedHeight / 100, 2)).toFixed(1)
+    : '0.0';
 
   return (
     <div className="space-y-6 pb-12 max-w-4xl mx-auto">
@@ -131,20 +150,34 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate }) => {
 
       <DisclaimerBanner />
 
-      {/* Biometrics Form */}
+      {/* Account & Static Health Profile Form */}
       <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-4">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-          <h3 className="font-bold text-sm text-slate-900">
-            {t.profile.personalInfo}
-          </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+          <div>
+            <h3 className="font-bold text-sm text-slate-900">
+              {t.profile.personalInfo}
+            </h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {isRtl
+                ? 'تتحدث المؤشرات الصحية (الوزن، العمر، النشاط، التاريخ العائلي) تلقائياً عند تسجيل أي قراءة جديدة أو تقييم مخاطر.'
+                : 'Health metrics (weight, age, activity, family history) automatically stay in sync whenever you log new readings or assessments.'}
+            </p>
+          </div>
           <span className="text-xs px-2.5 py-1 bg-teal-50 text-teal-800 rounded-lg font-bold">
             BMI: {bmi} kg/m²
           </span>
         </div>
 
+        {saveError && (
+          <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{saveError}</span>
+          </div>
+        )}
+
         {saveSuccess && (
           <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>{t.common.saved}</span>
           </div>
         )}
@@ -166,25 +199,47 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate }) => {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t.auth.email}
+              </label>
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                disabled={isFixedSystemAccount}
+                dir="ltr"
+                className={`w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono ${
+                  isFixedSystemAccount ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'bg-slate-50 text-slate-900'
+                }`}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
                 {t.auth.age}
               </label>
               <input
                 type="number"
+                min="0"
+                max="120"
                 value={age}
                 onChange={(e) => setAge(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
                 required
               />
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 {t.auth.height}
               </label>
               <input
                 type="number"
+                step="0.1"
+                min="0"
+                max="260"
                 value={height}
                 onChange={(e) => setHeight(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
@@ -198,6 +253,9 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate }) => {
               </label>
               <input
                 type="number"
+                step="0.1"
+                min="0"
+                max="350"
                 value={weight}
                 onChange={(e) => setWeight(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
@@ -206,7 +264,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate }) => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 {t.auth.familyHistory}
@@ -234,6 +292,21 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate }) => {
                 <option value="light">{t.auth.actLight}</option>
                 <option value="moderate">{t.auth.actModerate}</option>
                 <option value="active">{t.auth.actActive}</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {t.auth.smokingStatus}
+              </label>
+              <select
+                value={smokingStatus}
+                onChange={(e) => setSmokingStatus(e.target.value as 'never' | 'former' | 'current')}
+                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
+              >
+                <option value="never">{t.auth.smokeNever}</option>
+                <option value="former">{t.auth.smokeFormer}</option>
+                <option value="current">{t.auth.smokeCurrent}</option>
               </select>
             </div>
           </div>

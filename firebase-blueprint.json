@@ -102,9 +102,41 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Timestamp" }
       },
       "required": ["emergencyHotline"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authoritative cloud admin role grant keyed by Firebase Auth UID",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "description": "Admin user UID" },
+        "email": { "type": "string", "format": "email", "maxLength": 150, "description": "Admin user email" },
+        "promotedBy": { "type": "string", "maxLength": 150, "description": "UID or email of the promoting admin" },
+        "promotedAt": { "type": "string", "format": "date-time", "description": "Timestamp when admin role was granted" }
+      },
+      "required": ["id", "email", "promotedAt"]
+    },
+    "DeletedUser": {
+      "title": "DeletedUser",
+      "description": "Tombstone record blocking deleted user UIDs from re-entering Firestore",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "description": "Deleted user UID" },
+        "email": { "type": "string", "format": "email", "maxLength": 150, "description": "Deleted user email" },
+        "deletedBy": { "type": "string", "maxLength": 150, "description": "UID or email of the admin who deleted the account" },
+        "deletedAt": { "type": "string", "format": "date-time", "description": "Deletion timestamp" }
+      },
+      "required": ["id", "email", "deletedAt"]
     }
   },
   "firestore": {
+    "/admins/{adminId}": {
+      "schema": "AdminRecord",
+      "description": "Authoritative admin role records keyed by Firebase Auth UID"
+    },
+    "/deletedUsers/{userId}": {
+      "schema": "DeletedUser",
+      "description": "Deleted account tombstones keyed by Firebase Auth UID"
+    },
     "/users/{userId}": {
       "schema": "User",
       "description": "User profile documents keyed by Firebase Auth UID"

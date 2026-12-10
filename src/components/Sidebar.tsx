@@ -57,15 +57,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Sidebar Container */}
       <aside
-        className={`fixed md:sticky top-16 ${
+        className={`fixed md:sticky top-[72px] ${
           isRtl ? 'right-0' : 'left-0'
-        } z-40 h-[calc(100vh-4rem)] w-64 bg-white border-e border-slate-200 flex flex-col justify-between py-4 px-3 transform transition-transform duration-200 ease-in-out md:translate-x-0 ${
+        } z-40 h-[calc(100vh-72px)] w-64 bg-white border-e border-slate-200 flex flex-col justify-between py-5 px-3.5 transform transition-transform duration-200 ease-in-out md:translate-x-0 ${
           isOpen ? 'translate-x-0' : isRtl ? 'translate-x-full' : '-translate-x-full'
         }`}
       >
         {/* Navigation Links */}
-        <div className="space-y-1 overflow-y-auto pr-1">
-          <div className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+        <div className="space-y-1.5 overflow-y-auto">
+          <div className="px-3 pb-2 text-xs font-semibold text-slate-400">
             {isRtl ? 'بوابة المتابعة الصحية' : 'Health Portal'}
           </div>
 
@@ -76,18 +76,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <button
                 key={item.id}
                 onClick={() => handleItemClick(item.id)}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
+                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
                   isActive
-                    ? 'bg-teal-50 text-teal-800 shadow-xs border border-teal-100'
+                    ? 'bg-teal-50 text-teal-800'
                     : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-teal-600' : 'text-slate-500'}`} />
-                  <span className="truncate">{item.label}</span>
+                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-teal-600' : 'text-slate-400'}`} />
+                  <span className="truncate leading-normal">{item.label}</span>
                 </div>
                 {item.badge && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-md font-bold uppercase bg-emerald-100 text-emerald-800">
+                  <span className="text-[11px] font-bold text-teal-700 shrink-0">
                     {item.badge}
                   </span>
                 )}

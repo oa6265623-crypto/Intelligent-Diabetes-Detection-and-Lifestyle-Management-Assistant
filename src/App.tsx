@@ -22,37 +22,94 @@ import { ProfilePage } from './pages/ProfilePage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 
 const PUBLIC_PAGES = new Set(['landing', 'login', 'register']);
+const AUTH_PAGES = new Set(['dashboard', 'risk', 'tracking', 'meals', 'chat', 'history', 'education', 'profile']);
+const CURRENT_PAGE_STORAGE_KEY = 'diabetes_app_current_page';
+
+function getSavedAuthPage(): string {
+  try {
+    const saved = localStorage.getItem(CURRENT_PAGE_STORAGE_KEY);
+    if (saved && AUTH_PAGES.has(saved)) return saved;
+  } catch {
+    // Ignore storage read errors
+  }
+  return 'dashboard';
+}
 
 const MainAppContent: React.FC = () => {
   const { isAuthenticated, isAdmin, loading } = useAuth();
   const { isRtl } = useLanguage();
 
   const [currentPage, setCurrentPage] = useState<string>(() => {
-    return isAuthenticated ? 'dashboard' : 'landing';
+    if (typeof window !== 'undefined') {
+      const searchParams = new URLSearchParams(window.location.search);
+      const hash = window.location.hash || '';
+      if (searchParams.get('activated') === '1' || hash.includes('access_token=')) {
+        return 'login';
+      }
+    }
+    return isAuthenticated ? getSavedAuthPage() : 'landing';
   });
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
   const [emergencyModalOpen, setEmergencyModalOpen] = useState(false);
   const [emergencyDefaultFlow, setEmergencyDefaultFlow] = useState<'severe_low' | 'severe_high'>('severe_low');
+  const [adminInUserView, setAdminInUserView] = useState(false);
+
+  const navigateTo = (page: string) => {
+    if (!isAuthenticated && AUTH_PAGES.has(page)) {
+      setCurrentPage('login');
+      return;
+    }
+    setCurrentPage(page);
+    if (isAuthenticated && AUTH_PAGES.has(page)) {
+      try {
+        localStorage.setItem(CURRENT_PAGE_STORAGE_KEY, page);
+      } catch {
+        // Ignore storage write errors
+      }
+    }
+  };
 
   useEffect(() => {
     if (loading) return;
-    if (!isAuthenticated && !PUBLIC_PAGES.has(currentPage)) {
-      setCurrentPage('landing');
-    } else if (isAuthenticated && !isAdmin && currentPage === 'admin') {
-      setCurrentPage('dashboard');
+    if (!isAuthenticated) {
+      setIsQuickAddOpen(false);
+      setAdminInUserView(false);
+      if (!PUBLIC_PAGES.has(currentPage)) {
+        setCurrentPage('landing');
+      }
+      return;
     }
-  }, [isAuthenticated, isAdmin, loading, currentPage]);
+    if (!isAdmin && adminInUserView) {
+      setAdminInUserView(false);
+    }
+    if (isAuthenticated && (!isAdmin || adminInUserView)) {
+      if (PUBLIC_PAGES.has(currentPage) || currentPage === 'admin') {
+        setCurrentPage(getSavedAuthPage());
+      } else if (AUTH_PAGES.has(currentPage)) {
+        try {
+          localStorage.setItem(CURRENT_PAGE_STORAGE_KEY, currentPage);
+        } catch {
+          // Ignore storage write errors
+        }
+      }
+    }
+  }, [isAuthenticated, isAdmin, adminInUserView, loading, currentPage]);
 
-  // Dedicated standalone Admin Portal — when the sole Admin is signed in,
-  // render ONLY the dedicated Admin Page with zero patient navigation clutter.
-  if (isAuthenticated && isAdmin) {
+  // Dedicated standalone Admin Portal — shown by default for admins, with optional switch to personal health view.
+  if (isAuthenticated && isAdmin && !adminInUserView) {
     return (
       <div
         className={`min-h-screen bg-slate-50 text-slate-800 ${isRtl ? 'font-cairo' : ''}`}
         dir={isRtl ? 'rtl' : 'ltr'}
       >
-        <AdminDashboardPage onExitToLanding={() => setCurrentPage('landing')} />
+        <AdminDashboardPage
+          onExitToLanding={() => setCurrentPage('landing')}
+          onSwitchToUserView={() => {
+            setAdminInUserView(true);
+            setCurrentPage(getSavedAuthPage());
+          }}
+        />
       </div>
     );
   }
@@ -63,27 +120,34 @@ const MainAppContent: React.FC = () => {
   };
 
   const isPublicPage = PUBLIC_PAGES.has(currentPage);
+  const canLogReadings = isAuthenticated && (!isAdmin || adminInUserView) && !isPublicPage;
+
+  const handleOpenQuickAdd = () => {
+    if (!canLogReadings) return;
+    setIsQuickAddOpen(true);
+  };
 
   return (
     <div className={`min-h-screen flex flex-col bg-slate-50 text-slate-800 ${isRtl ? 'font-cairo' : ''}`} dir={isRtl ? 'rtl' : 'ltr'}>
 
       {/* Top Navbar */}
       <Navbar
-        onOpenQuickAdd={() => setIsQuickAddOpen(true)}
+        onOpenQuickAdd={handleOpenQuickAdd}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
         isSidebarOpen={isSidebarOpen}
-        onNavigate={(p) => setCurrentPage(p)}
+        onNavigate={navigateTo}
         currentPage={currentPage}
+        onReturnToAdmin={isAdmin ? () => setAdminInUserView(false) : undefined}
       />
 
       {/* Main Workspace */}
       <div className="flex-1 flex max-w-7xl w-full mx-auto">
 
         {/* Sidebar for authenticated patient pages */}
-        {!isPublicPage && isAuthenticated && (
+        {canLogReadings && (
           <Sidebar
             currentPage={currentPage}
-            onNavigate={(p) => setCurrentPage(p)}
+            onNavigate={navigateTo}
             isOpen={isSidebarOpen}
             onClose={() => setIsSidebarOpen(false)}
             onOpenEmergency={() => handleOpenEmergency('severe_low')}
@@ -94,68 +158,70 @@ const MainAppContent: React.FC = () => {
         <main className={`flex-1 p-4 sm:p-6 lg:p-8 min-w-0 ${isPublicPage ? 'w-full' : ''}`}>
           {currentPage === 'landing' && (
             <LandingPage
-              onNavigate={(p) => setCurrentPage(p)}
+              onNavigate={navigateTo}
               onOpenEmergency={() => handleOpenEmergency('severe_low')}
             />
           )}
 
           {currentPage === 'login' && (
-            <LoginPage onNavigate={(p) => setCurrentPage(p)} />
+            <LoginPage onNavigate={navigateTo} />
           )}
 
           {currentPage === 'register' && (
-            <RegisterPage onNavigate={(p) => setCurrentPage(p)} />
+            <RegisterPage onNavigate={navigateTo} />
           )}
 
-          {currentPage === 'dashboard' && (
+          {canLogReadings && currentPage === 'dashboard' && (
             <DashboardPage
-              onNavigate={(p) => setCurrentPage(p)}
-              onOpenQuickAdd={() => setIsQuickAddOpen(true)}
+              onNavigate={navigateTo}
+              onOpenQuickAdd={handleOpenQuickAdd}
               onOpenEmergency={() => handleOpenEmergency('severe_low')}
             />
           )}
 
-          {currentPage === 'risk' && (
-            <RiskAssessmentPage onNavigate={(p) => setCurrentPage(p)} />
+          {canLogReadings && currentPage === 'risk' && (
+            <RiskAssessmentPage onNavigate={navigateTo} />
           )}
 
-          {currentPage === 'tracking' && (
+          {canLogReadings && currentPage === 'tracking' && (
             <DailyTrackingPage
-              onNavigate={(p) => setCurrentPage(p)}
+              onNavigate={navigateTo}
               onOpenEmergency={() => handleOpenEmergency('severe_low')}
             />
           )}
 
-          {currentPage === 'meals' && (
+          {canLogReadings && currentPage === 'meals' && (
             <MealAssistantPage />
           )}
 
-          {currentPage === 'chat' && (
+          {canLogReadings && currentPage === 'chat' && (
             <ChatbotPage
-              onNavigate={(p) => setCurrentPage(p)}
+              onNavigate={navigateTo}
               onOpenEmergency={(flow) => handleOpenEmergency(flow)}
             />
           )}
 
-          {currentPage === 'history' && (
+          {canLogReadings && currentPage === 'history' && (
             <HistoryPage />
           )}
 
-          {currentPage === 'education' && (
+          {canLogReadings && currentPage === 'education' && (
             <EducationPage />
           )}
 
-          {currentPage === 'profile' && (
-            <ProfilePage onNavigate={(p) => setCurrentPage(p)} />
+          {canLogReadings && currentPage === 'profile' && (
+            <ProfilePage onNavigate={navigateTo} />
           )}
         </main>
       </div>
 
-      {/* Global Modals */}
-      <ReadingModal
-        isOpen={isQuickAddOpen}
-        onClose={() => setIsQuickAddOpen(false)}
-      />
+      {/* Global Modals — ReadingModal is strictly restricted to signed-in users inside the app */}
+      {canLogReadings && (
+        <ReadingModal
+          isOpen={isQuickAddOpen}
+          onClose={() => setIsQuickAddOpen(false)}
+        />
+      )}
 
       <EmergencyModal
         isOpen={emergencyModalOpen}

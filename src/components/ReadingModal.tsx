@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useLanguage } from '../i18n/LanguageContext';
+import { useAuth } from '../contexts/AuthContext';
 import { useHealthData } from '../contexts/HealthDataContext';
 import { MeasurementTiming, GlucoseUnit } from '../types';
 import { X, Droplet, Clock, CheckCircle2, AlertCircle } from 'lucide-react';
@@ -13,6 +14,7 @@ interface ReadingModalProps {
 
 export const ReadingModal: React.FC<ReadingModalProps> = ({ isOpen, onClose, onSuccess }) => {
   const { t, isRtl } = useLanguage();
+  const { user, isAuthenticated } = useAuth();
   const { addReading, preferredUnit } = useHealthData();
 
   const [glucoseValue, setGlucoseValue] = useState<string>('');
@@ -31,25 +33,30 @@ export const ReadingModal: React.FC<ReadingModalProps> = ({ isOpen, onClose, onS
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  if (!isOpen) return null;
+  if (!isOpen || !isAuthenticated || !user) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
 
+    if (!isAuthenticated || !user) {
+      setErrorMsg(isRtl ? 'يجب تسجيل الدخول أولاً لتسجيل قراءات السكر' : 'Please sign in first to log glucose readings');
+      return;
+    }
+
     const val = parseFloat(glucoseValue);
-    if (isNaN(val) || val <= 0) {
-      setErrorMsg(isRtl ? 'يرجى إدخال قيمة صحيحة لسكر الدم' : 'Please enter a valid numeric glucose reading');
+    if (isNaN(val) || val < 0) {
+      setErrorMsg(isRtl ? 'يرجى إدخال قيمة صحيحة لسكر الدم (0 أو أكبر)' : 'Please enter a valid non-negative glucose reading');
       return;
     }
 
     // Safety range validation
-    if (unit === 'mg/dL' && (val < 20 || val > 700)) {
-      setErrorMsg(isRtl ? 'قيمة سكر الدم المدخلة خارج النطاق الفسيولوجي المعتاد (20-700 ملغ/دسل)' : 'Glucose reading is outside standard physiological range (20–700 mg/dL)');
+    if (unit === 'mg/dL' && (val < 0 || val > 700)) {
+      setErrorMsg(isRtl ? 'قيمة سكر الدم يجب أن تكون بين 0 و 700 ملغ/دسل' : 'Glucose reading must be between 0 and 700 mg/dL');
       return;
     }
-    if (unit === 'mmol/L' && (val < 1.1 || val > 38.8)) {
-      setErrorMsg(isRtl ? 'قيمة سكر الدم المدخلة خارج النطاق الفسيولوجي المعتاد (1.1-38.8 مليمول/لتر)' : 'Glucose reading is outside standard physiological range (1.1–38.8 mmol/L)');
+    if (unit === 'mmol/L' && (val < 0 || val > 38.8)) {
+      setErrorMsg(isRtl ? 'قيمة سكر الدم يجب أن تكون بين 0 و 38.8 مليمول/لتر' : 'Glucose reading must be between 0 and 38.8 mmol/L');
       return;
     }
 
@@ -82,16 +89,16 @@ export const ReadingModal: React.FC<ReadingModalProps> = ({ isOpen, onClose, onS
       <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden my-8">
         
         {/* Header */}
-        <div className="px-6 py-4 bg-gradient-to-r from-teal-700 to-teal-600 text-white flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-white/10 rounded-xl">
+        <div className="px-6 py-4 bg-gradient-to-r from-teal-700 to-teal-600 text-white flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2 bg-white/10 rounded-xl shrink-0">
               <Droplet className="w-5 h-5 text-teal-100" />
             </div>
-            <div>
-              <h3 className="font-bold text-base leading-tight">
+            <div className="flex flex-col gap-0.5 min-w-0 text-start">
+              <h3 className="font-bold text-base leading-snug">
                 {t.tracking.formTitle}
               </h3>
-              <p className="text-xs text-teal-100/90">
+              <p className="text-xs text-teal-100/90 leading-snug">
                 {isRtl ? 'تسجيل فوري مع التحليل السريري' : 'Instant Log with Clinical Interpretation'}
               </p>
             </div>
@@ -122,6 +129,7 @@ export const ReadingModal: React.FC<ReadingModalProps> = ({ isOpen, onClose, onS
               <div className="relative">
                 <input
                   type="number"
+                  min="0"
                   step={unit === 'mmol/L' ? '0.1' : '1'}
                   value={glucoseValue}
                   onChange={(e) => setGlucoseValue(e.target.value)}
@@ -200,12 +208,17 @@ export const ReadingModal: React.FC<ReadingModalProps> = ({ isOpen, onClose, onS
               </label>
               <input
                 type="number"
+                min="0"
+                max="350"
                 step="0.1"
-                placeholder="kg"
+                placeholder={user?.weight !== undefined ? `${user.weight} kg` : 'kg'}
                 value={weight}
                 onChange={(e) => setWeight(e.target.value)}
                 className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs"
               />
+              <span className="block text-[10px] text-teal-700 mt-0.5 truncate">
+                {isRtl ? 'يُحدّث الملف تلقائياً' : 'Auto-syncs profile'}
+              </span>
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1 truncate">
@@ -213,6 +226,8 @@ export const ReadingModal: React.FC<ReadingModalProps> = ({ isOpen, onClose, onS
               </label>
               <input
                 type="number"
+                min="0"
+                max="24"
                 step="0.5"
                 placeholder="hrs"
                 value={sleepHours}

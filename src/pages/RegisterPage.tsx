@@ -1,8 +1,18 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
 import { DisclaimerBanner } from '../components/DisclaimerBanner';
-import { UserPlus, AlertCircle, CheckCircle2, ArrowRight, Mail, KeyRound, RefreshCw, ArrowLeft } from 'lucide-react';
+import {
+  UserPlus,
+  AlertCircle,
+  CheckCircle2,
+  ArrowRight,
+  Mail,
+  KeyRound,
+  RefreshCw,
+  ArrowLeft,
+  ExternalLink
+} from 'lucide-react';
 import { Language } from '../types';
 
 interface RegisterPageProps {
@@ -10,27 +20,24 @@ interface RegisterPageProps {
 }
 
 export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
-  const { t, isRtl, setLanguage } = useLanguage();
-  const { register, verifyEmail, resendVerification, loginWithGoogle } = useAuth();
+  const { t, isRtl, language, setLanguage } = useLanguage();
+  const { register, verifyEmail, checkLinkActivation, resendVerification, loginWithGoogle } = useAuth();
   const [googleLoading, setGoogleLoading] = useState(false);
 
   const [step, setStep] = useState<'form' | 'verify'>('form');
   const [verificationCodeInput, setVerificationCodeInput] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
+  const [isCheckingLink, setIsCheckingLink] = useState(false);
+  const [linkActivated, setLinkActivated] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
   const [resendFeedback, setResendFeedback] = useState<string | null>(null);
 
+  // Clean, simple sign-up fields only
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [age, setAge] = useState<string>('35');
-  const [height, setHeight] = useState<string>('172');
-  const [weight, setWeight] = useState<string>('76');
-  const [familyHistory, setFamilyHistory] = useState<boolean>(false);
-  const [physicalActivity, setPhysicalActivity] = useState<'sedentary' | 'light' | 'moderate' | 'active'>('moderate');
-  const [smokingStatus, setSmokingStatus] = useState<'never' | 'former' | 'current'>('never');
-  const [preferredLang, setPreferredLang] = useState<Language>('en');
+  const [preferredLang, setPreferredLang] = useState<Language>(language);
   const [termsConsent, setTermsConsent] = useState<boolean>(false);
 
   const [isLoading, setIsLoading] = useState(false);
@@ -45,15 +52,27 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
     return () => clearInterval(timer);
   }, [resendCooldown]);
 
-  // Compute live BMI
-  const computedBmi = useMemo(() => {
-    const h = parseFloat(height);
-    const w = parseFloat(weight);
-    if (h > 0 && w > 0) {
-      return (w / Math.pow(h / 100, 2)).toFixed(1);
-    }
-    return '0.0';
-  }, [height, weight]);
+  // Auto-poll activation link status while waiting on the verification screen
+  useEffect(() => {
+    if (step !== 'verify' || !email.trim() || linkActivated) return;
+    let active = true;
+    const interval = setInterval(async () => {
+      const status = await checkLinkActivation(email.trim());
+      if (active && status.activated) {
+        setLinkActivated(true);
+        setErrorMsg(null);
+        setResendFeedback(
+          isRtl
+            ? 'تم تفعيل بريدك الإلكتروني بنجاح عبر رابط التفعيل! يمكنك الآن تسجيل الدخول مباشرة.'
+            : 'Your email has been activated via the activation link! You can now sign in.'
+        );
+      }
+    }, 4000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, [step, email, linkActivated, checkLinkActivation, isRtl]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,26 +105,19 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
         name: name.trim(),
         email: email.trim(),
         password,
-        age: parseInt(age) || 30,
-        height: parseFloat(height) || 170,
-        weight: parseFloat(weight) || 70,
-        familyHistory,
-        physicalActivity,
-        smokingStatus,
         preferredLanguage: preferredLang
       });
-      // Synchronize language if selected
       setLanguage(preferredLang);
-      // Switch to email verification step - DO NOT allow entry without code
       setStep('verify');
+      setLinkActivated(false);
       setResendCooldown(60);
       setResendFeedback(
         isRtl
-          ? `تم إرسال رمز تأكيد مكوّن من 6 أرقام إلى بريدك الإلكتروني (${email.trim()}).`
-          : `A 6-digit confirmation code has been dispatched to your email (${email.trim()}).`
+          ? `تم إرسال رسالة التفعيل إلى بريدك (${email.trim()}). افتح بريدك واضغط على زر "تفعيل الحساب الآن" أو أدخل الرمز أدناه.`
+          : `An activation email was sent to (${email.trim()}). Click "Activate Account" in your inbox or enter the 6-digit code below.`
       );
     } catch (err: any) {
-      setErrorMsg(err.message || 'Registration failed');
+      setErrorMsg(err.message || (isRtl ? 'فشل إنشاء الحساب' : 'Registration failed'));
     } finally {
       setIsLoading(false);
     }
@@ -116,6 +128,26 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
     .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d).toString())
     .replace(/\D/g, '')
     .slice(0, 6);
+
+  const handleCheckLinkNow = async () => {
+    setErrorMsg(null);
+    setIsCheckingLink(true);
+    try {
+      const status = await checkLinkActivation(email.trim());
+      if (status.activated) {
+        setLinkActivated(true);
+        onNavigate('login');
+      } else {
+        setErrorMsg(
+          isRtl
+            ? 'لم يتم الضغط على رابط التفعيل في بريدك بعد. افتح البريد واضغط على زر التفعيل أو أدخل الرمز المكون من 6 أرقام.'
+            : 'Activation link has not been clicked yet. Open your inbox and click Activate, or enter the 6-digit code.'
+        );
+      }
+    } finally {
+      setIsCheckingLink(false);
+    }
+  };
 
   const handleVerifyCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -131,8 +163,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
     setIsVerifying(true);
     try {
       await verifyEmail(email.trim(), cleanedCode);
-      // Upon successful verification, proceed to risk assessment
-      onNavigate('risk');
+      onNavigate('dashboard');
     } catch (err: any) {
       setErrorMsg(err.message || (isRtl ? 'رمز التحقق غير صحيح' : 'Invalid verification code'));
     } finally {
@@ -148,11 +179,11 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
       setResendCooldown(60);
       setResendFeedback(
         isRtl
-          ? 'تم إرسال رمز تحقق جديد بنجاح إلى بريدك الإلكتروني.'
-          : 'A fresh verification code was sent to your email.'
+          ? 'تم إعادة إرسال رابط ورمز التفعيل بنجاح إلى بريدك الإلكتروني.'
+          : 'A fresh activation link and code were sent to your email.'
       );
     } catch (err: any) {
-      setErrorMsg(err.message || (isRtl ? 'تعذر إعادة إرسال الرمز' : 'Could not resend code'));
+      setErrorMsg(err.message || (isRtl ? 'تعذر إعادة إرسال الرسالة' : 'Could not resend email'));
     }
   };
 
@@ -161,8 +192,8 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
     setGoogleLoading(true);
     try {
       const result = await loginWithGoogle();
-      if (!result.isAdmin) {
-        onNavigate('risk');
+      if (!result.cancelled && !result.isAdmin) {
+        onNavigate('dashboard');
       }
     } catch (err: any) {
       setErrorMsg(err.message || (isRtl ? 'تعذر التسجيل عبر Google' : 'Google sign-up failed'));
@@ -177,31 +208,38 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
         <div className="max-w-md w-full space-y-6">
           <div className="bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
             <div className="p-6 sm:p-8">
-              
+
               <div className="text-center mb-6">
-                <div className="w-14 h-14 bg-teal-100 text-teal-700 rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-xs ring-4 ring-teal-50">
-                  <Mail className="w-7 h-7" />
+                <div className={`w-14 h-14 rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-xs ring-4 ${
+                  linkActivated
+                    ? 'bg-emerald-100 text-emerald-700 ring-emerald-50'
+                    : 'bg-teal-100 text-teal-700 ring-teal-50'
+                }`}>
+                  {linkActivated ? <CheckCircle2 className="w-7 h-7" /> : <Mail className="w-7 h-7" />}
                 </div>
                 <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-                  {t.auth.verifyEmailTitle}
+                  {linkActivated
+                    ? (isRtl ? 'تم تفعيل حسابك بنجاح!' : 'Account Activated!')
+                    : (isRtl ? 'فعّل حسابك من بريدك الإلكتروني' : 'Activate Your Account')}
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 mt-2 leading-relaxed">
-                  {t.auth.verifyEmailDesc}
+                  {linkActivated
+                    ? (isRtl
+                        ? 'حسابك جاهز الآن — اضغط بالأسفل للانتقال لتسجيل الدخول.'
+                        : 'Your account is now active — click below to sign in.')
+                    : (isRtl
+                        ? 'افتح رسالة التفعيل المرسلة إلى بريدك واضغط على زر "تفعيل الحساب الآن"، أو أدخل رمز التأكيد أدناه.'
+                        : 'Open the activation email in your inbox and click "Activate Account", or enter the 6-digit code below.')}
                 </p>
               </div>
 
-              {/* Email badge */}
               <div className="mb-5 p-3.5 bg-teal-50/80 border border-teal-200/80 rounded-xl text-center">
                 <span className="text-[11px] font-semibold text-teal-800 block">
                   {t.auth.codeSentTo}
                 </span>
-                <span className="text-sm font-bold text-teal-950 font-mono tracking-tight block mt-0.5">
+                <span className="text-sm font-bold text-teal-950 font-mono tracking-tight block mt-0.5" dir="ltr">
                   {email}
                 </span>
-                <div className="mt-2 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-teal-100/70 text-[10px] text-teal-800 font-medium">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>{isRtl ? 'مرسل عبر Gmail SMTP الرسمي' : 'Dispatched via Gmail SMTP'}</span>
-                </div>
               </div>
 
               {resendFeedback && (
@@ -218,52 +256,88 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
                 </div>
               )}
 
-              <form onSubmit={handleVerifyCode} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-2 text-center">
-                    {t.auth.enterCode}
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    autoFocus
-                    maxLength={6}
-                    value={verificationCodeInput}
-                    onChange={(e) => setVerificationCodeInput(cleanDigits(e.target.value))}
-                    placeholder="••••••"
-                    className="w-full py-3.5 px-4 text-center text-2xl font-mono font-bold tracking-[0.5em] bg-slate-50 border-2 border-teal-500/40 focus:border-teal-600 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-teal-500/20 transition"
-                  />
-                  <p className="text-[11px] text-slate-400 text-center mt-1.5">
-                    {isRtl ? 'رمز التحقق مكوّن من 6 أرقام (صالح لمدة 15 دقيقة)' : '6 digits verification code (valid for 15 minutes)'}
-                  </p>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={isVerifying || verificationCodeInput.length < 6}
-                  className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-teal-600/20 hover:shadow-lg transition disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  <KeyRound className="w-4 h-4" />
-                  <span>{isVerifying ? t.common.loading : t.auth.verifyAndLogin}</span>
-                  <ArrowRight className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
-                </button>
-              </form>
-
-              <div className="mt-5 pt-4 border-t border-slate-100 flex flex-col gap-2.5 text-center text-xs">
+              {/* Primary CTA for link activation */}
+              {linkActivated ? (
                 <button
                   type="button"
-                  onClick={handleResend}
-                  disabled={resendCooldown > 0}
-                  className="font-semibold text-teal-700 hover:text-teal-800 disabled:text-slate-400 flex items-center justify-center gap-1.5 transition"
+                  onClick={() => onNavigate('login')}
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-2"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${resendCooldown > 0 ? 'opacity-40' : ''}`} />
-                  <span>
-                    {resendCooldown > 0
-                      ? (isRtl ? `إعادة إرسال الرمز خلال (${resendCooldown} ثانية)` : `Resend code in (${resendCooldown}s)`)
-                      : t.auth.resendCode}
-                  </span>
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{isRtl ? 'الانتقال لتسجيل الدخول الآن' : 'Proceed to Sign In'}</span>
+                  <ArrowRight className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
                 </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleCheckLinkNow}
+                    disabled={isCheckingLink}
+                    className="w-full py-3 mb-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-teal-600/20 transition disabled:opacity-60 flex items-center justify-center gap-2"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span>
+                      {isCheckingLink
+                        ? t.common.loading
+                        : isRtl
+                          ? 'ضغطت على رابط التفعيل — متابعة لتسجيل الدخول'
+                          : 'I Clicked the Activation Link — Sign In'}
+                    </span>
+                  </button>
+
+                  <div className="relative my-4">
+                    <div className="absolute inset-0 flex items-center">
+                      <div className="w-full border-t border-slate-200" />
+                    </div>
+                    <div className="relative flex justify-center text-[11px]">
+                      <span className="bg-white px-3 text-slate-400 font-semibold">
+                        {isRtl ? 'أو فعّل باستخدام الرمز المكون من 6 أرقام' : 'Or activate with the 6-digit code'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleVerifyCode} className="space-y-3.5">
+                    <div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        value={verificationCodeInput}
+                        onChange={(e) => setVerificationCodeInput(cleanDigits(e.target.value))}
+                        placeholder="••••••"
+                        className="w-full py-3 px-4 text-center text-2xl font-mono font-bold tracking-[0.5em] bg-slate-50 border-2 border-teal-500/40 focus:border-teal-600 rounded-xl text-slate-900 focus:bg-white focus:outline-none focus:ring-4 focus:ring-teal-500/20 transition"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isVerifying || verificationCodeInput.length < 6}
+                      className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs sm:text-sm transition disabled:opacity-50 flex items-center justify-center gap-2"
+                    >
+                      <KeyRound className="w-4 h-4" />
+                      <span>{isVerifying ? t.common.loading : t.auth.verifyAndLogin}</span>
+                    </button>
+                  </form>
+                </>
+              )}
+
+              <div className="mt-5 pt-4 border-t border-slate-100 flex flex-col gap-2.5 text-center text-xs">
+                {!linkActivated && (
+                  <button
+                    type="button"
+                    onClick={handleResend}
+                    disabled={resendCooldown > 0}
+                    className="font-semibold text-teal-700 hover:text-teal-800 disabled:text-slate-400 flex items-center justify-center gap-1.5 transition"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${resendCooldown > 0 ? 'opacity-40' : ''}`} />
+                    <span>
+                      {resendCooldown > 0
+                        ? (isRtl ? `إعادة إرسال رسالة التفعيل خلال (${resendCooldown} ثانية)` : `Resend email in (${resendCooldown}s)`)
+                        : (isRtl ? 'إعادة إرسال رابط ورمز التفعيل' : 'Resend Activation Email')}
+                    </span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -275,7 +349,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
                   className="text-slate-500 hover:text-slate-700 hover:underline flex items-center justify-center gap-1 mt-1"
                 >
                   <ArrowLeft className={`w-3.5 h-3.5 ${isRtl ? 'rotate-180' : ''}`} />
-                  <span>{isRtl ? 'تعديل بيانات التسجيل أو البريد' : 'Edit details or change email'}</span>
+                  <span>{isRtl ? 'تعديل البريد أو بيانات التسجيل' : 'Edit details or change email'}</span>
                 </button>
               </div>
 
@@ -290,11 +364,11 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
 
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 py-12">
-      <div className="max-w-2xl w-full space-y-6">
-        
+      <div className="max-w-md w-full space-y-6">
+
         <div className="bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
           <div className="p-6 sm:p-8">
-            
+
             <div className="text-center mb-6">
               <div className="w-12 h-12 bg-teal-100 text-teal-700 rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-xs">
                 <UserPlus className="w-6 h-6" />
@@ -303,203 +377,94 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
                 {t.auth.registerTitle}
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                {t.auth.registerDesc}
+                {isRtl
+                  ? 'أنشئ حسابك بخطوة واحدة سريعة — يمكنك تعديل بياناتك الصحية لاحقاً من صفحة الملف الشخصي.'
+                  : 'Create your account in seconds — manage your health profile anytime from Settings.'}
               </p>
             </div>
 
             {errorMsg && (
-              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
                 <span>{errorMsg}</span>
               </div>
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              
-              {/* Account Credentials */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {t.auth.fullName} *
-                  </label>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder={isRtl ? 'الاسم الكامل' : 'Full Name'}
-                    required
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {t.auth.email} *
-                  </label>
-                  <input
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    required
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t.auth.fullName} *
+                </label>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={isRtl ? 'أدخل اسمك الكامل' : 'Full Name'}
+                  required
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {t.auth.password} (min 8 chars) *
-                  </label>
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    required
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {t.auth.confirmPassword} *
-                  </label>
-                  <input
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="••••••••"
-                    required
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t.auth.email} *
+                </label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  required
+                  dir="ltr"
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                />
               </div>
 
-              {/* Biometrics & Vitals */}
-              <div className="pt-2 border-t border-slate-100">
-                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-2">
-                  {isRtl ? 'المؤشرات الحيوية لنموذج تعلم الآلة (ML Features)' : 'Biometrics & ML Input Features'}
-                </span>
-
-                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {t.auth.age}
-                    </label>
-                    <input
-                      type="number"
-                      value={age}
-                      min="15"
-                      max="110"
-                      onChange={(e) => setAge(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {t.auth.height}
-                    </label>
-                    <input
-                      type="number"
-                      value={height}
-                      min="100"
-                      max="240"
-                      onChange={(e) => setHeight(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {t.auth.weight}
-                    </label>
-                    <input
-                      type="number"
-                      value={weight}
-                      min="30"
-                      max="250"
-                      onChange={(e) => setWeight(e.target.value)}
-                      className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-                    />
-                  </div>
-                  <div className="col-span-3 sm:col-span-1">
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {t.auth.bmiComputed}
-                    </label>
-                    <div className="px-3 py-2 bg-teal-50 border border-teal-200 rounded-xl text-xs font-bold text-teal-800 text-center">
-                      {computedBmi} kg/m²
-                    </div>
-                  </div>
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t.auth.password} ({isRtl ? '8 أحرف على الأقل' : 'min 8 chars'}) *
+                </label>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  required
+                  minLength={8}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                />
               </div>
 
-              {/* Lifestyle & Clinical History */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {t.auth.familyHistory}
-                  </label>
-                  <select
-                    value={familyHistory ? 'yes' : 'no'}
-                    onChange={(e) => setFamilyHistory(e.target.value === 'yes')}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-                  >
-                    <option value="no">{t.auth.familyHistoryNo}</option>
-                    <option value="yes">{t.auth.familyHistoryYes}</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {t.auth.physicalActivity}
-                  </label>
-                  <select
-                    value={physicalActivity}
-                    onChange={(e) => setPhysicalActivity(e.target.value as any)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-                  >
-                    <option value="sedentary">{t.auth.actSedentary}</option>
-                    <option value="light">{t.auth.actLight}</option>
-                    <option value="moderate">{t.auth.actModerate}</option>
-                    <option value="active">{t.auth.actActive}</option>
-                  </select>
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t.auth.confirmPassword} *
+                </label>
+                <input
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="••••••••"
+                  required
+                  minLength={8}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs sm:text-sm text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {t.auth.smokingStatus}
-                  </label>
-                  <select
-                    value={smokingStatus}
-                    onChange={(e) => setSmokingStatus(e.target.value as any)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-                  >
-                    <option value="never">{t.auth.smokeNever}</option>
-                    <option value="former">{t.auth.smokeFormer}</option>
-                    <option value="current">{t.auth.smokeCurrent}</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {t.auth.prefLanguage}
-                  </label>
-                  <select
-                    value={preferredLang}
-                    onChange={(e) => setPreferredLang(e.target.value as Language)}
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
-                  >
-                    <option value="en">English (LTR)</option>
-                    <option value="ar">العربية (RTL)</option>
-                  </select>
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {t.auth.prefLanguage}
+                </label>
+                <select
+                  value={preferredLang}
+                  onChange={(e) => setPreferredLang(e.target.value as Language)}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900"
+                >
+                  <option value="ar">العربية (RTL)</option>
+                  <option value="en">English (LTR)</option>
+                </select>
               </div>
 
-              {/* Terms Consent */}
-              <div className="pt-2">
+              <div className="pt-1">
                 <label className="flex items-start gap-2.5 text-xs text-slate-600 cursor-pointer">
                   <input
                     type="checkbox"
@@ -513,11 +478,10 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
                 </label>
               </div>
 
-              {/* Submit */}
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-teal-600/20 hover:shadow-lg transition disabled:opacity-60 flex items-center justify-center gap-2 mt-4"
+                className="w-full py-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs sm:text-sm shadow-md shadow-teal-600/20 hover:shadow-lg transition disabled:opacity-60 flex items-center justify-center gap-2 mt-2"
               >
                 <span>{isLoading ? t.common.loading : t.auth.submitRegister}</span>
                 <ArrowRight className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} />
@@ -530,7 +494,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({ onNavigate }) => {
               </div>
               <div className="relative flex justify-center text-xs">
                 <span className="bg-white px-3 text-slate-400">
-                  {isRtl ? 'أو التسجيل الفوري بحساب موثّق' : 'Or register instantly with a verified account'}
+                  {isRtl ? 'أو التسجيل الفوري بحساب موثّق' : 'Or register instantly with Google'}
                 </span>
               </div>
             </div>

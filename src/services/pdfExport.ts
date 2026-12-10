@@ -1,11 +1,11 @@
 import jsPDF from 'jspdf';
 import { Reading, User } from '../types';
 
-export function generateGlucoseReportPDF(
-  user: User, 
-  readings: Reading[], 
-  language: 'en' | 'ar' = 'en'
-): void {
+function buildGlucoseReportDoc(
+  user: User,
+  readings: Reading[],
+  _language: 'en' | 'ar' = 'en'
+): { doc: jsPDF; filename: string } {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -48,7 +48,7 @@ export function generateGlucoseReportPDF(
   const bmi = (user.weight / Math.pow(user.height / 100, 2)).toFixed(1);
   doc.text(`Name: ${user.name}`, margin + 4, y + 13);
   doc.text(`Email: ${user.email}`, margin + 4, y + 19);
-  
+
   doc.text(`Age: ${user.age} yrs`, margin + 70, y + 13);
   doc.text(`Height: ${user.height} cm | Weight: ${user.weight} kg`, margin + 70, y + 19);
 
@@ -105,7 +105,6 @@ export function generateGlucoseReportPDF(
     if (y > pageHeight - 30) {
       doc.addPage();
       y = margin;
-      // Repeat table header on next page
       doc.setFillColor(241, 245, 249);
       doc.rect(margin, y, pageWidth - (margin * 2), 7, 'F');
       doc.setTextColor(51, 65, 85);
@@ -127,26 +126,24 @@ export function generateGlucoseReportPDF(
     const statusText = r.interpretation.category.toUpperCase();
     const notesText = (r.notes || 'Routine check').substring(0, 32);
 
-    // Alternate row shading
     if (i % 2 === 1) {
       doc.setFillColor(250, 250, 250);
       doc.rect(margin, y - 1, pageWidth - (margin * 2), 6, 'F');
     }
 
-    // High/Low status color indicator
     if (r.interpretation.category === 'hypoglycemia' || r.interpretation.category === 'critical_high') {
-      doc.setTextColor(185, 28, 28); // Red
+      doc.setTextColor(185, 28, 28);
     } else if (r.interpretation.category === 'elevated') {
-      doc.setTextColor(180, 83, 9); // Amber
+      doc.setTextColor(180, 83, 9);
     } else {
-      doc.setTextColor(15, 118, 110); // Teal
+      doc.setTextColor(15, 118, 110);
     }
 
     doc.text(dateStr, margin + 3, y + 3.5);
     doc.text(`${r.glucoseValue} mg/dL (${(r.glucoseValue / 18.018).toFixed(1)} mmol/L)`, margin + 35, y + 3.5);
     doc.text(timingText, margin + 65, y + 3.5);
     doc.text(statusText, margin + 100, y + 3.5);
-    
+
     doc.setTextColor(71, 85, 105);
     doc.text(notesText, margin + 135, y + 3.5);
 
@@ -157,7 +154,7 @@ export function generateGlucoseReportPDF(
   const footerY = pageHeight - 16;
   doc.setDrawColor(203, 213, 225);
   doc.line(margin, footerY, pageWidth - margin, footerY);
-  
+
   doc.setFontSize(6.5);
   doc.setTextColor(100, 116, 139);
   doc.text(
@@ -172,6 +169,31 @@ export function generateGlucoseReportPDF(
   );
   doc.text(`Confidential Medical Information • Patient ID: ${user.id} • Page ${doc.getNumberOfPages()}`, pageWidth - margin, footerY + 11, { align: 'right' });
 
-  // Save the PDF
-  doc.save(`Glucose_Report_${user.name.replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.pdf`);
+  const safeUserSlug = user.name.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Patient';
+  const filename = `Glucose_Report_${safeUserSlug}_${new Date().toISOString().slice(0, 10)}.pdf`;
+  return { doc, filename };
+}
+
+export function generateGlucoseReportPDF(
+  user: User,
+  readings: Reading[],
+  language: 'en' | 'ar' = 'en'
+): void {
+  const { doc, filename } = buildGlucoseReportDoc(user, readings, language);
+  doc.save(filename);
+}
+
+export function generateGlucoseReportPDFBase64(
+  user: User,
+  readings: Reading[],
+  language: 'en' | 'ar' = 'en'
+): { filename: string; contentBase64: string; contentType: string } {
+  const { doc, filename } = buildGlucoseReportDoc(user, readings, language);
+  const dataUri = doc.output('datauristring');
+  const contentBase64 = dataUri.includes(',') ? dataUri.split(',')[1] : dataUri;
+  return {
+    filename,
+    contentBase64,
+    contentType: 'application/pdf'
+  };
 }

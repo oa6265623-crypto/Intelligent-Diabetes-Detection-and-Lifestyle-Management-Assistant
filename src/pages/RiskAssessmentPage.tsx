@@ -32,14 +32,14 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
 
   const latestFasting = readings.find(r => r.measurementTiming === 'fasting')?.glucoseValue;
 
-  const [age, setAge] = useState<number>(user?.age || 35);
-  const [bmi, setBmi] = useState<number>(computeUserBmi());
+  const [age, setAge] = useState<string>(String(user?.age ?? 35));
+  const [bmi, setBmi] = useState<string>(String(computeUserBmi()));
   const [familyHistory, setFamilyHistory] = useState<boolean>(user?.familyHistory ?? false);
   const [physicalActivity, setPhysicalActivity] = useState<'sedentary' | 'light' | 'moderate' | 'active'>(
     user?.physicalActivity || 'moderate'
   );
   const [systolicBP, setSystolicBP] = useState<string>('');
-  const [fastingGlucose, setFastingGlucose] = useState<string>(latestFasting ? String(latestFasting) : '');
+  const [fastingGlucose, setFastingGlucose] = useState<string>(latestFasting !== undefined ? String(latestFasting) : '');
 
   const [isEvaluating, setIsEvaluating] = useState<boolean>(false);
   const [validationWarning, setValidationWarning] = useState<string | null>(null);
@@ -49,15 +49,15 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
   // Sync form defaults cleanly whenever the authenticated user or their latest fasting reading changes
   useEffect(() => {
     if (user) {
-      setAge(user.age || 35);
-      setBmi(computeUserBmi());
+      setAge(String(user.age ?? 35));
+      setBmi(String(computeUserBmi()));
       setFamilyHistory(Boolean(user.familyHistory));
       setPhysicalActivity(user.physicalActivity || 'moderate');
     }
   }, [user?.id, user?.age, user?.height, user?.weight, user?.familyHistory, user?.physicalActivity]);
 
   useEffect(() => {
-    if (latestFasting) {
+    if (latestFasting !== undefined) {
       setFastingGlucose(String(latestFasting));
     }
   }, [latestFasting]);
@@ -70,23 +70,43 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
     e.preventDefault();
     setValidationWarning(null);
 
-    const parsedBP = systolicBP ? parseFloat(systolicBP) : undefined;
-    const parsedFG = fastingGlucose ? parseFloat(fastingGlucose) : undefined;
+    const parsedAge = age.trim() === '' ? NaN : parseFloat(age);
+    const parsedBmi = bmi.trim() === '' ? NaN : parseFloat(bmi);
+    const parsedBP = systolicBP.trim() !== '' ? parseFloat(systolicBP) : undefined;
+    const parsedFG = fastingGlucose.trim() !== '' ? parseFloat(fastingGlucose) : undefined;
 
-    if (parsedBP !== undefined && (parsedBP < 60 || parsedBP > 260)) {
+    if (Number.isNaN(parsedAge) || parsedAge < 0 || parsedAge > 120) {
       setValidationWarning(
         isRtl
-          ? 'يرجى إدخال قيمة منطقية لضغط الدم الانقباضي (بين 60 و 260 mmHg).'
-          : 'Please enter a valid systolic blood pressure between 60 and 260 mmHg.'
+          ? 'يرجى إدخال عمر صحيح بين 0 و 120 سنة.'
+          : 'Please enter a valid age between 0 and 120 years.'
       );
       return;
     }
 
-    if (parsedFG !== undefined && (parsedFG < 20 || parsedFG > 1200)) {
+    if (Number.isNaN(parsedBmi) || parsedBmi < 0 || parsedBmi > 70) {
       setValidationWarning(
         isRtl
-          ? 'قيمة السكر المدخلة غير صالحة. يرجى إدخال قياس حقيقي بوحدة mg/dL (المعتاد 40–600).'
-          : 'Invalid glucose reading. Please enter a realistic value in mg/dL (typically 40–600).'
+          ? 'يرجى إدخال قيمة مؤشر كتلة جسم صحيحة بين 0 و 70.'
+          : 'Please enter a valid BMI between 0 and 70.'
+      );
+      return;
+    }
+
+    if (parsedBP !== undefined && (Number.isNaN(parsedBP) || parsedBP < 0 || parsedBP > 260)) {
+      setValidationWarning(
+        isRtl
+          ? 'يرجى إدخال قيمة صحيحة لضغط الدم الانقباضي (بين 0 و 260 mmHg).'
+          : 'Please enter a valid systolic blood pressure between 0 and 260 mmHg.'
+      );
+      return;
+    }
+
+    if (parsedFG !== undefined && (Number.isNaN(parsedFG) || parsedFG < 0 || parsedFG > 1200)) {
+      setValidationWarning(
+        isRtl
+          ? 'قيمة السكر المدخلة غير صالحة. يرجى إدخال قيمة بين 0 و 1200 mg/dL.'
+          : 'Invalid glucose reading. Please enter a value between 0 and 1200 mg/dL.'
       );
       return;
     }
@@ -102,8 +122,8 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
     setIsEvaluating(true);
     try {
       await executeRiskAssessment({
-        age,
-        bmi,
+        age: Math.round(parsedAge),
+        bmi: parsedBmi,
         familyHistory,
         physicalActivity,
         systolicBP: parsedBP,
@@ -267,10 +287,10 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
               </label>
               <input
                 type="number"
-                min="10"
+                min="0"
                 max="120"
                 value={age}
-                onChange={(e) => setAge(parseInt(e.target.value) || 30)}
+                onChange={(e) => setAge(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
                 required
               />
@@ -283,10 +303,10 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
               <input
                 type="number"
                 step="0.1"
-                min="12"
+                min="0"
                 max="70"
                 value={bmi}
-                onChange={(e) => setBmi(parseFloat(e.target.value) || 20)}
+                onChange={(e) => setBmi(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
                 required
               />
@@ -331,7 +351,7 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
               </label>
               <input
                 type="number"
-                min="60"
+                min="0"
                 max="260"
                 placeholder="e.g. 120"
                 value={systolicBP}
@@ -349,7 +369,7 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
               </label>
               <input
                 type="number"
-                min="20"
+                min="0"
                 max="1200"
                 placeholder="e.g. 95"
                 value={fastingGlucose}

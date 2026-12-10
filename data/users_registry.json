@@ -1,0 +1,18 @@
+[
+  {
+    "id": "Iilw69fCX9QEJxJc3wXf5vKUmBj2",
+    "name": "admin",
+    "email": "admin@omar.com",
+    "role": "admin",
+    "emailVerified": true,
+    "age": 30,
+    "height": 170,
+    "weight": 70,
+    "familyHistory": false,
+    "physicalActivity": "moderate",
+    "smokingStatus": "never",
+    "preferredLanguage": "ar",
+    "createdAt": "2026-12-09T17:20:55.659Z",
+    "updatedAt": "2026-12-09T17:20:55.788Z"
+  }
+]

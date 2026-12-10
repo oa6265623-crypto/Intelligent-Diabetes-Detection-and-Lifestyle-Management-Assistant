@@ -233,23 +233,23 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     <div className="space-y-6 pb-12">
       
       {/* Top Welcome Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-slate-200/90 shadow-xs">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 leading-snug">
             {t.dashboard.title}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+          <p className="text-sm text-slate-500 leading-normal">
             {t.dashboard.welcomeBack}, <span className="font-semibold text-slate-800">{user?.name}</span>
           </p>
         </div>
 
         {/* Quick Add Reading Button */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={onOpenQuickAdd}
-            className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs sm:text-sm shadow-xs hover:shadow-sm transition flex items-center gap-2"
+            className="px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs sm:text-sm shadow-xs hover:shadow-sm transition flex items-center gap-2"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             <span>{t.dashboard.logReadingAction}</span>
           </button>
         </div>
@@ -258,136 +258,148 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       <DisclaimerBanner />
 
       {/* Summary Metrics Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+
         {/* Metric 1: Latest Reading */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between text-slate-500 mb-2">
-              <span className="text-xs font-semibold">{t.dashboard.summary.latestReading}</span>
-              <div className="p-1.5 bg-teal-50 text-teal-700 rounded-lg">
-                <Droplet className="w-4 h-4" />
-              </div>
+        <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-xs flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 text-slate-500">
+              <span className="text-xs font-semibold leading-normal">{t.dashboard.summary.latestReading}</span>
+              <Droplet className="w-4 h-4 text-teal-600 shrink-0" />
             </div>
 
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 leading-tight" dir="ltr">
               {latestReading ? formatVal(latestReading.glucoseValue) : '--'}
             </div>
           </div>
 
-          <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+          <div className="pt-3.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
             {latestReading ? (
               <>
-                <span className={`px-2 py-0.5 rounded-md font-semibold text-[11px] ${
-                  latestReading.interpretation.category === 'normal' 
-                    ? 'bg-emerald-50 text-emerald-700' 
+                <span className={`inline-flex items-center gap-1.5 font-semibold ${
+                  latestReading.interpretation.category === 'normal'
+                    ? 'text-emerald-700'
                     : latestReading.interpretation.category === 'elevated'
-                    ? 'bg-amber-50 text-amber-700'
-                    : 'bg-rose-50 text-rose-700'
+                    ? 'text-amber-700'
+                    : 'text-rose-700'
                 }`}>
-                  {latestReading.interpretation.category.toUpperCase()}
+                  <span className={`w-2 h-2 rounded-full ${
+                    latestReading.interpretation.category === 'normal'
+                      ? 'bg-emerald-500'
+                      : latestReading.interpretation.category === 'elevated'
+                      ? 'bg-amber-500'
+                      : 'bg-rose-500'
+                  }`} />
+                  {latestReading.interpretation.category === 'normal'
+                    ? (isRtl ? 'طبيعي' : 'Normal')
+                    : latestReading.interpretation.category === 'elevated'
+                    ? (isRtl ? 'مرتفع قليلاً' : 'Elevated')
+                    : latestReading.interpretation.category === 'hypoglycemia'
+                    ? (isRtl ? 'هبوط' : 'Low')
+                    : (isRtl ? 'مرتفع' : 'High')}
                 </span>
-                <span className="text-slate-400 text-[11px]">
+                <span className="text-slate-400 text-[11px] font-mono" dir="ltr">
                   {new Date(latestReading.recordedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                 </span>
               </>
             ) : (
-              <span className="text-slate-400 italic text-xs">{t.dashboard.never}</span>
+              <span className="text-slate-400 text-xs">{t.dashboard.never}</span>
             )}
           </div>
         </div>
 
         {/* Metric 2: ML Risk Score */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between text-slate-500 mb-2">
-              <span className="text-xs font-semibold">{t.dashboard.summary.riskScore}</span>
-              <div className="p-1.5 bg-purple-50 text-purple-700 rounded-lg">
-                <BrainCircuit className="w-4 h-4" />
-              </div>
+        <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-xs flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 text-slate-500">
+              <span className="text-xs font-semibold leading-normal">{t.dashboard.summary.riskScore}</span>
+              <BrainCircuit className="w-4 h-4 text-purple-600 shrink-0" />
             </div>
 
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 flex items-baseline gap-1.5">
-              <span>{latestRisk ? `${Math.round(latestRisk.probability * 100)}%` : '--'}</span>
-              <span className="text-xs font-normal text-slate-400">
+            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 flex items-baseline gap-2 flex-wrap leading-tight">
+              <span dir="ltr">{latestRisk ? `${Math.round(latestRisk.probability * 100)}%` : '--'}</span>
+              <span className="text-xs font-medium text-slate-400">
                 {isRtl ? 'احتمالية الخطر' : 'probability'}
               </span>
             </div>
           </div>
 
-          <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+          <div className="pt-3.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
             {latestRisk ? (
-              <span className={`px-2 py-0.5 rounded-md font-semibold text-[11px] ${
+              <span className={`inline-flex items-center gap-1.5 font-semibold ${
                 latestRisk.riskCategory === 'low'
-                  ? 'bg-emerald-50 text-emerald-700'
+                  ? 'text-emerald-700'
                   : latestRisk.riskCategory === 'moderate'
-                  ? 'bg-amber-50 text-amber-700'
-                  : 'bg-rose-50 text-rose-700'
+                  ? 'text-amber-700'
+                  : 'text-rose-700'
               }`}>
+                <span className={`w-2 h-2 rounded-full ${
+                  latestRisk.riskCategory === 'low'
+                    ? 'bg-emerald-500'
+                    : latestRisk.riskCategory === 'moderate'
+                    ? 'bg-amber-500'
+                    : 'bg-rose-500'
+                }`} />
                 {latestRisk.riskCategory === 'low' ? t.risk.levelLow : latestRisk.riskCategory === 'moderate' ? t.risk.levelModerate : t.risk.levelHigh}
               </span>
             ) : (
-              <button 
+              <button
                 onClick={() => onNavigate('risk')}
                 className="text-teal-700 font-semibold hover:underline text-xs"
               >
                 {t.risk.runBtn}
               </button>
             )}
-            <span className="text-slate-400 text-[10px]">Random Forest AI</span>
+            <span className="text-slate-400 text-[11px]">Random Forest</span>
           </div>
         </div>
 
         {/* Metric 3: 7-Day Average */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between text-slate-500 mb-2">
-              <span className="text-xs font-semibold">{t.dashboard.summary.avgGlucose}</span>
-              <div className="p-1.5 bg-blue-50 text-blue-700 rounded-lg">
-                <TrendingUp className="w-4 h-4" />
-              </div>
+        <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-xs flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 text-slate-500">
+              <span className="text-xs font-semibold leading-normal">{t.dashboard.summary.avgGlucose}</span>
+              <TrendingUp className="w-4 h-4 text-blue-600 shrink-0" />
             </div>
 
-            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 flex items-center gap-2">
-              <span>{formatVal(stats.avg7Days)}</span>
-              {stats.trendDirection === 'up' && <ArrowUpRight className="w-5 h-5 text-amber-500" />}
-              {stats.trendDirection === 'down' && <ArrowDownRight className="w-5 h-5 text-emerald-500" />}
-              {stats.trendDirection === 'neutral' && <Minus className="w-5 h-5 text-slate-300" />}
+            <div className="text-2xl sm:text-3xl font-extrabold text-slate-900 flex items-center gap-2 leading-tight">
+              <span dir="ltr">{formatVal(stats.avg7Days)}</span>
+              {stats.trendDirection === 'up' && <ArrowUpRight className="w-5 h-5 text-amber-500 shrink-0" />}
+              {stats.trendDirection === 'down' && <ArrowDownRight className="w-5 h-5 text-emerald-500 shrink-0" />}
+              {stats.trendDirection === 'neutral' && <Minus className="w-5 h-5 text-slate-300 shrink-0" />}
             </div>
           </div>
 
-          <div className="mt-3 pt-3 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-between">
+          <div className="pt-3.5 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between gap-2">
             <span>{t.dashboard.summary.totalReadings}: {readings.length}</span>
-            <span className="text-teal-600 font-medium">{t.dashboard.charts.filter7Days}</span>
+            <span className="text-teal-700 font-semibold">{t.dashboard.charts.filter7Days}</span>
           </div>
         </div>
 
         {/* Metric 4: Today Tracking Status */}
-        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-xs flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between text-slate-500 mb-2">
-              <span className="text-xs font-semibold">{t.dashboard.summary.todayStatus}</span>
-              <div className="p-1.5 bg-emerald-50 text-emerald-700 rounded-lg">
-                <CalendarCheck className="w-4 h-4" />
-              </div>
+        <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/90 shadow-xs flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 text-slate-500">
+              <span className="text-xs font-semibold leading-normal">{t.dashboard.summary.todayStatus}</span>
+              <CalendarCheck className="w-4 h-4 text-emerald-600 shrink-0" />
             </div>
 
-            <div className="text-base sm:text-lg font-bold text-slate-800">
+            <div className="text-base sm:text-lg font-bold text-slate-800 leading-snug">
               {stats.loggedToday ? (
-                <span className="text-emerald-700 flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                  {t.dashboard.summary.loggedToday}
+                <span className="text-emerald-700 flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0" />
+                  <span>{t.dashboard.summary.loggedToday}</span>
                 </span>
               ) : (
-                <span className="text-amber-700 flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
-                  {t.dashboard.summary.pendingLog}
+                <span className="text-amber-700 flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0" />
+                  <span>{t.dashboard.summary.pendingLog}</span>
                 </span>
               )}
             </div>
           </div>
 
-          <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+          <div className="pt-3.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
             <span className="text-slate-400 text-[11px]">
               {new Date().toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}
             </span>
@@ -405,14 +417,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       </div>
 
       {/* Date Filter & Chart Section */}
-      <div className="space-y-4">
-        
+      <div className="space-y-5">
+
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900 tracking-tight">
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold text-slate-900 leading-snug">
               {t.dashboard.charts.trendTitle}
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs sm:text-sm text-slate-500 leading-normal">
               {t.dashboard.charts.trendSubtitle}
             </p>
           </div>
@@ -458,9 +470,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
             
             {/* Chart 1: Continuous Line Trend (2 Columns on large screens) */}
-            <div className="lg:col-span-2 bg-white rounded-2xl p-5 border border-slate-200 shadow-xs flex flex-col justify-between">
-              <div className="mb-2">
-                <span className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+            <div className="lg:col-span-2 bg-white rounded-2xl p-6 border border-slate-200/90 shadow-xs flex flex-col justify-between gap-3">
+              <div>
+                <span className="text-sm font-bold text-slate-800 block leading-snug">
                   {isRtl ? 'تحليل الاتجاه الزمني المستمر' : 'Longitudinal Glycemic Trajectory'}
                 </span>
               </div>
@@ -491,12 +503,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </div>
 
             {/* Chart 3: Doughnut Distribution (1 Column) */}
-            <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs flex flex-col justify-between">
-              <div>
-                <span className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1">
+            <div className="bg-white rounded-2xl p-6 border border-slate-200/90 shadow-xs flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <span className="text-sm font-bold text-slate-800 block leading-snug">
                   {t.dashboard.charts.pieTitle}
                 </span>
-                <p className="text-[11px] text-slate-400 mb-3">
+                <p className="text-xs text-slate-500 leading-normal">
                   {t.dashboard.charts.pieSubtitle}
                 </p>
               </div>
@@ -516,12 +528,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </div>
 
             {/* Chart 2: Timing Bar Chart (Full Width on bottom) */}
-            <div className="lg:col-span-3 bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">
-              <div className="mb-3">
-                <span className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
+            <div className="lg:col-span-3 bg-white rounded-2xl p-6 border border-slate-200/90 shadow-xs space-y-4">
+              <div className="space-y-1">
+                <span className="text-sm font-bold text-slate-800 block leading-snug">
                   {t.dashboard.charts.barTitle}
                 </span>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-500 leading-normal">
                   {t.dashboard.charts.barSubtitle}
                 </p>
               </div>
@@ -555,56 +567,56 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       </div>
 
       {/* Quick Action Buttons Grid */}
-      <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-xs">
-        <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-4">
+      <div className="bg-white rounded-2xl p-6 border border-slate-200/90 shadow-xs">
+        <h3 className="text-sm font-bold text-slate-800 mb-4 leading-snug">
           {t.dashboard.quickActionsTitle}
         </h3>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
           <button
             onClick={() => onNavigate('history')}
-            className="p-3.5 rounded-xl bg-slate-50 hover:bg-teal-50 border border-slate-200 hover:border-teal-300 text-slate-700 hover:text-teal-800 text-xs font-bold transition flex items-center gap-2.5"
+            className="p-4 rounded-xl bg-slate-50/80 hover:bg-teal-50 text-slate-700 hover:text-teal-800 text-xs sm:text-sm font-semibold transition flex items-center gap-3"
           >
             <History className="w-4 h-4 text-teal-600 shrink-0" />
-            <span className="truncate">{t.dashboard.viewHistoryAction}</span>
+            <span className="truncate leading-normal">{t.dashboard.viewHistoryAction}</span>
           </button>
 
           <button
             onClick={() => onNavigate('meals')}
-            className="p-3.5 rounded-xl bg-slate-50 hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-slate-700 hover:text-emerald-800 text-xs font-bold transition flex items-center gap-2.5"
+            className="p-4 rounded-xl bg-slate-50/80 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 text-xs sm:text-sm font-semibold transition flex items-center gap-3"
           >
             <UtensilsCrossed className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span className="truncate">{t.dashboard.openMealsAction}</span>
+            <span className="truncate leading-normal">{t.dashboard.openMealsAction}</span>
           </button>
 
           <button
             onClick={() => onNavigate('chat')}
-            className="p-3.5 rounded-xl bg-slate-50 hover:bg-purple-50 border border-slate-200 hover:border-purple-300 text-slate-700 hover:text-purple-800 text-xs font-bold transition flex items-center gap-2.5"
+            className="p-4 rounded-xl bg-slate-50/80 hover:bg-purple-50 text-slate-700 hover:text-purple-800 text-xs sm:text-sm font-semibold transition flex items-center gap-3"
           >
             <MessageSquareWarning className="w-4 h-4 text-purple-600 shrink-0" />
-            <span className="truncate">{t.dashboard.openChatbotAction}</span>
+            <span className="truncate leading-normal">{t.dashboard.openChatbotAction}</span>
           </button>
 
           <button
             onClick={() => onNavigate('education')}
-            className="p-3.5 rounded-xl bg-slate-50 hover:bg-amber-50 border border-slate-200 hover:border-amber-300 text-slate-700 hover:text-amber-800 text-xs font-bold transition flex items-center gap-2.5"
+            className="p-4 rounded-xl bg-slate-50/80 hover:bg-amber-50 text-slate-700 hover:text-amber-800 text-xs sm:text-sm font-semibold transition flex items-center gap-3"
           >
             <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
-            <span className="truncate">{t.dashboard.viewTipsAction}</span>
+            <span className="truncate leading-normal">{t.dashboard.viewTipsAction}</span>
           </button>
         </div>
       </div>
 
       {/* Daily Tip Widget */}
       {dailyTip && (
-        <div className="bg-gradient-to-r from-teal-50 via-emerald-50 to-teal-50/40 rounded-2xl p-4 sm:p-5 border border-teal-200/80 flex items-start gap-3.5 shadow-xs">
-          <div className="p-2 bg-teal-600 text-white rounded-xl shrink-0 mt-0.5">
+        <div className="bg-teal-50/70 rounded-2xl p-5 sm:p-6 border border-teal-200/70 flex items-start gap-4">
+          <div className="p-2.5 bg-teal-600 text-white rounded-xl shrink-0">
             <Sparkles className="w-5 h-5" />
           </div>
-          <div>
-            <span className="text-[11px] font-extrabold text-teal-800 uppercase tracking-wider block mb-1">
-              {t.education.dailyTipTitle} ({dailyTip.category})
+          <div className="space-y-1.5 min-w-0">
+            <span className="text-xs font-bold text-teal-800 block leading-snug">
+              {t.education.dailyTipTitle} • {dailyTip.category}
             </span>
-            <p className="text-xs sm:text-sm text-slate-800 font-medium leading-relaxed">
+            <p className="text-sm text-slate-800 font-medium leading-relaxed">
               {isRtl ? dailyTip.contentAr : dailyTip.contentEn}
             </p>
           </div>
