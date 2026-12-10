@@ -1,3 +1,9 @@
+---
+title: Intelligent Diabetes Assistant
+sdk: docker
+app_port: 7860
+---
+
 # GlucoSense AI — Intelligent Diabetes Detection & Lifestyle Management Assistant
 
 A full-stack, bilingual (**English / Arabic RTL**) digital health platform for daily blood glucose tracking, machine-learning diabetes risk estimation, culturally tailored meal planning, emergency triage guidance, medical PDF report generation, and role-based administration.
@@ -154,6 +160,25 @@ Or run the full Docker stack after setting `POSTGRES_PASSWORD` and `SECRET_KEY` 
 ```bash
 docker compose up --build -d
 ```
+
+---
+
+## Deploying to Hugging Face Spaces (Docker SDK)
+
+This repository is pre-configured for **Hugging Face Spaces (`sdk: docker`)** running as non-root UID `1000` on port `7860`:
+
+1. **Create a Space** on Hugging Face using the **Docker** SDK (blank template) and push this repository.
+2. **Add Build-Time Variables** (*Settings → Variables*):
+   - `VITE_APP_NAME` (e.g., `Intelligent Diabetes Assistant`)
+   - `VITE_API_URL` (leave empty `""` so frontend requests use same-origin `/api/...`)
+   - `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_DATABASE_ID`
+3. **Add Runtime Secrets** (*Settings → Secrets*):
+   - `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ML_ADMIN_API_KEY`, `OWNER_ADMIN_EMAIL`
+   - **Google Apps Script HTTPS Email Relay** (recommended on Hugging Face Spaces because outbound SMTP ports 25/465/587 are blocked):
+     - `EMAIL_WEBHOOK_URL` — your deployed Google Apps Script Web App HTTPS URL (`https://script.google.com/macros/s/.../exec`)
+     - `EMAIL_WEBHOOK_SECRET` — shared secret token verified by your Apps Script (`payload.token`)
+     - Expected JSON payload sent via HTTP POST (following redirects): `{ "token": "...", "to": "...", "subject": "...", "html": "...", "text": "..." }` returning `{ "ok": true }`.
+     - Local development automatically falls back to `SMTP_*` only when `EMAIL_WEBHOOK_URL` is unset.
 
 ---
 

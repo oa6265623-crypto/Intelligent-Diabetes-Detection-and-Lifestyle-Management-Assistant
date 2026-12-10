@@ -3,6 +3,7 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { useAuth, PRIMARY_ADMIN_EMAIL } from '../contexts/AuthContext';
 import { DisclaimerBanner } from '../components/DisclaimerBanner';
 import { EmailService } from '../services/emailService';
+import { apiUrl } from '../services/apiBase';
 import {
   LogIn, AlertCircle, ArrowRight,
   KeyRound, Mail, CheckCircle2, RefreshCw, X, ShieldCheck
@@ -109,7 +110,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onNavigate }) => {
     setAdminConfirmPassword('');
     setShowAdminModal(true);
     try {
-      const res = await fetch('/api/admin/auth-status');
+      const res = await fetch(apiUrl('/api/admin/auth-status'));
       if (res.ok) {
         const data = await res.json();
         setAdminNeedsSetup(Boolean(data.needsSetup));

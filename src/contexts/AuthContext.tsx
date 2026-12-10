@@ -3,6 +3,7 @@ import { User, Language } from '../types';
 import { ApiService } from '../services/api';
 import { FirebaseService } from '../services/firebaseService';
 import { testFirestoreConnection } from '../firebase/config';
+import { apiUrl } from '../services/apiBase';
 
 export const PRIMARY_ADMIN_EMAIL = 'admin@omar.com';
 
@@ -110,7 +111,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const storedToken = readStoredAdminToken();
     if (storedToken) {
-      fetch('/api/admin/session', {
+      fetch(apiUrl('/api/admin/session'), {
         headers: { Authorization: `Bearer ${storedToken}` }
       })
         .then((res) => {
@@ -155,7 +156,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (isCloudAdmin && !resolvedAdminToken) {
             try {
               const fbIdToken = await fbUser.getIdToken();
-              const exRes = await fetch('/api/admin/exchange-firebase-token', {
+              const exRes = await fetch(apiUrl('/api/admin/exchange-firebase-token'), {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${fbIdToken}` }
               });
@@ -232,7 +233,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           try {
             const fbIdToken = await FirebaseService.getCurrentIdToken();
             if (fbIdToken) {
-              const exRes = await fetch('/api/admin/exchange-firebase-token', {
+              const exRes = await fetch(apiUrl('/api/admin/exchange-firebase-token'), {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${fbIdToken}` }
               });
@@ -301,7 +302,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       let nextAdminToken: string | null = null;
       try {
         const fbIdToken = await fbUser.getIdToken();
-        const exRes = await fetch('/api/admin/exchange-firebase-token', {
+        const exRes = await fetch(apiUrl('/api/admin/exchange-firebase-token'), {
           method: 'POST',
           headers: { Authorization: `Bearer ${fbIdToken}` }
         });
@@ -362,7 +363,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const setupAdminPassword = async (email: string, pass: string): Promise<void> => {
     const normalizedEmail = email.trim().toLowerCase();
-    const res = await fetch('/api/admin/setup-password', {
+    const res = await fetch(apiUrl('/api/admin/setup-password'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: normalizedEmail, password: pass })
@@ -380,7 +381,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const loginAsAdmin = async (email: string, pass: string): Promise<void> => {
     const normalizedEmail = email.trim().toLowerCase();
-    const res = await fetch('/api/admin/login', {
+    const res = await fetch(apiUrl('/api/admin/login'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: normalizedEmail, password: pass })

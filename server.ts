@@ -20,7 +20,10 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = parseInt(process.env.PORT || '3000', 10);
+const PORT = parseInt(
+  process.env.PORT || (process.env.NODE_ENV === 'production' ? '7860' : '3000'),
+  10
+);
 const FIXED_ADMIN_EMAIL = 'admin@omar.com';
 const rawEnvAdminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 const ENV_ADMIN_EMAIL = rawEnvAdminEmail.includes('@') ? rawEnvAdminEmail : FIXED_ADMIN_EMAIL;
@@ -30,7 +33,62 @@ const FIXED_TEST_USER_EMAIL = 'test@omar.com';
 const rawEnvTestEmail = (process.env.TEST_USER_EMAIL || '').trim().toLowerCase();
 const TEST_USER_EMAIL = rawEnvTestEmail.includes('@') ? rawEnvTestEmail : FIXED_TEST_USER_EMAIL;
 
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '15mb' }));
+
+// CORS middleware: allows same-origin requests, *.hf.space, configured APP_URL, and local dev origins
+function isAllowedCorsOrigin(origin: string, req: express.Request): boolean {
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+
+    // Allow same-origin matching Host or X-Forwarded-Host
+    const forwardedHost = typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host'].split(',')[0].trim().toLowerCase()
+      : '';
+    const reqHost = (forwardedHost || req.get('host') || '').toLowerCase();
+    if (reqHost && parsed.host.toLowerCase() === reqHost) return true;
+
+    // Allow Hugging Face Spaces (*.hf.space) and Hugging Face Hub
+    if (parsed.protocol === 'https:' && (host.endsWith('.hf.space') || host === 'huggingface.co')) {
+      return true;
+    }
+
+    // Allow local development
+    if (host === 'localhost' || host === '127.0.0.1') return true;
+
+    // Allow configured APP_URL origin
+    const configuredAppUrl = (process.env.APP_URL || '').trim();
+    if (configuredAppUrl) {
+      try {
+        if (new URL(configuredAppUrl).origin === parsed.origin) return true;
+      } catch {
+        // Ignore malformed APP_URL
+      }
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && origin.trim()) {
+    if (isAllowedCorsOrigin(origin.trim(), req)) {
+      res.setHeader('Access-Control-Allow-Origin', origin.trim());
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key, X-Requested-With');
+    }
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+  }
+  return next();
+});
 
 // Read Firebase public web apiKey for verifying Firebase Auth ID tokens (env first, local fallback)
 function getFirebaseWebApiKey(): string | null {
@@ -2291,6 +2349,115 @@ async function sendSupabaseEdgeFunctionEmail(params: {
   return { ok: false, error: data?.error || data?.message || `Supabase Edge Function HTTP ${res.status}` };
 }
 
+// =========================================================================
+// Google Apps Script HTTPS Email Relay (Primary for Hugging Face Spaces)
+// =========================================================================
+function resolveEmailWebhookConfig(): { configured: boolean; url: string; secret: string; host: string | null } {
+  const url = cleanEnvSecret(process.env.EMAIL_WEBHOOK_URL);
+  const secret = cleanEnvSecret(process.env.EMAIL_WEBHOOK_SECRET);
+  if (!url) {
+    return { configured: false, url: '', secret: '', host: null };
+  }
+  try {
+    const parsed = new URL(url);
+    const hostname = parsed.hostname.toLowerCase();
+    const isPrivateOrLoopback =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname === '0.0.0.0' ||
+      hostname.startsWith('10.') ||
+      hostname.startsWith('192.168.') ||
+      hostname.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostname);
+    if (parsed.protocol !== 'https:' || isPrivateOrLoopback) {
+      return { configured: false, url: '', secret: '', host: null };
+    }
+    return { configured: true, url: parsed.toString(), secret, host: parsed.host };
+  } catch {
+    return { configured: false, url: '', secret: '', host: null };
+  }
+}
+
+function htmlToPlainText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|h[1-6]|tr|li)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+async function sendAppsScriptWebhookEmail(params: {
+  to: string;
+  subject: string;
+  html: string;
+  text?: string;
+  attachments?: Array<{ filename: string; content: Buffer; contentType?: string }>;
+}): Promise<{ ok: boolean; error?: string; status?: number }> {
+  const cfg = resolveEmailWebhookConfig();
+  if (!cfg.configured) {
+    return { ok: false, error: 'EMAIL_WEBHOOK_URL is not configured or invalid (HTTPS required).' };
+  }
+
+  const payload: Record<string, unknown> = {
+    token: cfg.secret,
+    to: params.to,
+    subject: params.subject,
+    html: params.html,
+    text: params.text || htmlToPlainText(params.html)
+  };
+
+  if (params.attachments && params.attachments.length > 0) {
+    payload.attachments = params.attachments.map(a => ({
+      filename: a.filename,
+      contentBase64: a.content.toString('base64'),
+      contentType: a.contentType || 'application/octet-stream'
+    }));
+  }
+
+  try {
+    // Google Apps Script Web Apps return a 302 redirect on POST; redirect: 'follow' reads the final JSON payload
+    const res = await fetch(cfg.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      redirect: 'follow',
+      body: JSON.stringify(payload)
+    });
+
+    const rawText = await res.text();
+    let data: any = null;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = null;
+    }
+
+    if (res.ok && data && data.ok === true) {
+      return { ok: true };
+    }
+
+    const errMsg =
+      (data && (data.error || data.message)) ||
+      (!res.ok ? `Email webhook HTTP ${res.status}` : 'Email webhook did not return { ok: true }');
+    return { ok: false, status: res.ok ? 502 : res.status, error: String(errMsg) };
+  } catch (err: any) {
+    return { ok: false, status: 502, error: err?.message || 'Failed to reach EMAIL_WEBHOOK_URL' };
+  }
+}
+
 const SMTP_USER_ENV_KEYS = ['SMTP_USER', 'GMAIL_USER', 'EMAIL_USER', 'MAIL_USER', 'gmail', 'GMAIL'] as const;
 const SMTP_PASS_ENV_KEYS = [
   'SMTP_PASS',
@@ -2320,15 +2487,17 @@ let cachedWorkingSmtp: ResolvedSmtpConfig | null = null;
 
 function getSmtpEnvDiagnostics() {
   const detectedMailKeys = Object.keys(process.env)
-    .filter(k => /supa|resend|brevo|sendgrid|smtp|mail|gmail|app_pass/i.test(k))
+    .filter(k => /supa|resend|brevo|sendgrid|smtp|mail|gmail|app_pass|webhook/i.test(k))
     .sort();
 
   const resolved = resolveSmtpCredentials();
   const strippedPass = resolved.pass.replace(/\s+/g, '');
   const sb = resolveSupabaseConfig();
+  const webhook = resolveEmailWebhookConfig();
 
   return {
     detectedMailKeys,
+    webhookConfigured: webhook.configured,
     supabaseConfigured: sb.configured,
     supabaseUrlKey: sb.urlKey,
     supabaseAnonKeyName: sb.anonKeyName,
@@ -2521,14 +2690,30 @@ function getFromAddress(userOverride?: string) {
   return process.env.EMAIL_FROM || `GlucoSense AI <${sender}>`;
 }
 
-// API: Check email service status (checks BOTH Firebase Auth Email AND Gmail SMTP / Supabase / Resend)
+// API: Check email service status (checks Google Apps Script HTTPS Relay, Firebase Auth Email, Gmail SMTP, Supabase, Resend)
 app.get('/api/email/status', async (_req, res) => {
   const diag = getSmtpEnvDiagnostics();
   const sb = resolveSupabaseConfig();
   const resolved = resolveSmtpCredentials();
+  const webhook = resolveEmailWebhookConfig();
   const fbStatus = await checkFirebaseEmailAuthEnabled();
 
-  // Probe Gmail SMTP live as well so Admin Dashboard & reports know exact SMTP health
+  // 0. Google Apps Script HTTPS Email Relay (Primary for Hugging Face Spaces where SMTP ports are blocked)
+  if (webhook.configured) {
+    return res.json({
+      configured: true,
+      provider: 'webhook',
+      service: 'Google Apps Script HTTPS Relay',
+      sender: cleanEnvSecret(process.env.EMAIL_FROM) || webhook.host || 'Google Apps Script',
+      host: webhook.host || 'script.google.com',
+      port: 443,
+      firebaseEmailEnabled: fbStatus.enabled,
+      smtpConfigured: false,
+      ...diag
+    });
+  }
+
+  // Probe Gmail SMTP live only when EMAIL_WEBHOOK_URL is not configured (local dev fallback)
   let smtpWorking = false;
   let smtpConfig: { user: string; host: string; port: number } | null = null;
   let smtpErrorMsg: string | null = null;
@@ -2548,7 +2733,7 @@ app.get('/api/email/status', async (_req, res) => {
   if (fbStatus.enabled) {
     return res.json({
       configured: true,
-      provider: smtpWorking ? 'firebase' : 'firebase',
+      provider: 'firebase',
       service: smtpWorking ? 'Firebase Auth + Gmail SMTP' : 'Firebase Auth Email',
       sender: smtpWorking
         ? `${smtpConfig!.user} + Firebase Auth`
@@ -2661,11 +2846,31 @@ app.post('/api/email/test', requireMlAdminAuth, async (req, res) => {
       </div>
     `;
 
+    const testSubject = '✅ تجربة ناجحة: نظام إرسال الإيميلات يعمل بنجاح - GlucoSense AI';
+    const webhook = resolveEmailWebhookConfig();
+
+    // 0. Primary: Google Apps Script HTTPS Relay (when EMAIL_WEBHOOK_URL is set)
+    if (webhook.configured) {
+      const whRes = await sendAppsScriptWebhookEmail({
+        to: recipient,
+        subject: testSubject,
+        html: testHtml
+      });
+      if (whRes.ok) {
+        return res.json({ success: true, provider: 'webhook', recipient });
+      }
+      return res.status(whRes.status || 502).json({
+        success: false,
+        code: 'WEBHOOK_SEND_FAILED',
+        error: whRes.error || 'تعذر إرسال رسالة الاختبار عبر Google Apps Script Relay.'
+      });
+    }
+
     // 1. If Resend is configured, send rich HTML test email
     if (sb.resendApiKey) {
       const r = await sendResendEmail({
         to: recipient,
-        subject: '✅ تجربة ناجحة: نظام البريد يعمل بنجاح - GlucoSense AI',
+        subject: testSubject,
         html: testHtml
       });
       if (r.ok) {
@@ -2687,12 +2892,12 @@ app.post('/api/email/test', requireMlAdminAuth, async (req, res) => {
       });
     }
 
-    // 3. Fallback to Gmail SMTP
+    // 3. Local Development Fallback: Gmail SMTP (only when EMAIL_WEBHOOK_URL is not set)
     const { transporter, config } = await getVerifiedTransporter();
     const info = await transporter.sendMail({
       from: getFromAddress(config.user),
       to: recipient,
-      subject: '✅ تجربة ناجحة: نظام إرسال الإيميلات يعمل بنجاح - GlucoSense AI',
+      subject: testSubject,
       html: testHtml,
     });
 
@@ -2798,14 +3003,34 @@ app.post('/api/email/send-verification', async (req, res) => {
       </div>
     `;
 
-    // 1. Primary: Verified Gmail SMTP (delivers branded Arabic/English link + 6-digit code cleanly to Gmail, Temp Mail, Outlook)
+    const verificationSubject = `تفعيل حسابك في GlucoSense AI (رمز التأكيد: ${verificationCode})`;
+    const webhook = resolveEmailWebhookConfig();
+
+    // 0. Primary: Google Apps Script HTTPS Relay (when EMAIL_WEBHOOK_URL is set)
+    if (webhook.configured) {
+      const whRes = await sendAppsScriptWebhookEmail({
+        to: normalizedEmail,
+        subject: verificationSubject,
+        html: verificationHtml
+      });
+      if (whRes.ok) {
+        return res.json({ success: true, provider: 'webhook', code: verificationCode });
+      }
+      return res.status(whRes.status || 502).json({
+        success: false,
+        code: 'WEBHOOK_SEND_FAILED',
+        error: whRes.error || 'تعذر إرسال بريد التفعيل عبر Google Apps Script Relay.'
+      });
+    }
+
+    // 1. Local Development Fallback: Verified Gmail SMTP (only when EMAIL_WEBHOOK_URL is not set)
     let smtpError: any = null;
     try {
       const { transporter, config } = await getVerifiedTransporter();
       await transporter.sendMail({
         from: getFromAddress(config.user),
         to: normalizedEmail,
-        subject: `تفعيل حسابك في GlucoSense AI (رمز التأكيد: ${verificationCode})`,
+        subject: verificationSubject,
         html: verificationHtml,
       });
       return res.json({ success: true, provider: 'smtp', code: verificationCode });
@@ -2817,7 +3042,7 @@ app.post('/api/email/send-verification', async (req, res) => {
     if (sb.resendApiKey) {
       const r = await sendResendEmail({
         to: normalizedEmail,
-        subject: `تفعيل حسابك في GlucoSense AI (رمز التأكيد: ${verificationCode})`,
+        subject: verificationSubject,
         html: verificationHtml
       });
       if (r.ok) {
@@ -3018,14 +3243,34 @@ app.post('/api/email/send-reset-password', async (req, res) => {
       </div>
     `;
 
-    // 1. Primary: Verified Gmail SMTP (delivers 6-digit reset code matching app reset form)
+    const resetSubject = `رمز إعادة تعيين كلمة المرور: ${resetCode} - GlucoSense AI`;
+    const webhook = resolveEmailWebhookConfig();
+
+    // 0. Primary: Google Apps Script HTTPS Relay (when EMAIL_WEBHOOK_URL is set)
+    if (webhook.configured) {
+      const whRes = await sendAppsScriptWebhookEmail({
+        to: normalizedEmail,
+        subject: resetSubject,
+        html: resetHtml
+      });
+      if (whRes.ok) {
+        return res.json({ success: true, provider: 'webhook', code: resetCode });
+      }
+      return res.status(whRes.status || 502).json({
+        success: false,
+        code: 'WEBHOOK_SEND_FAILED',
+        error: whRes.error || 'تعذر إرسال رمز الاستعادة عبر Google Apps Script Relay.'
+      });
+    }
+
+    // 1. Local Development Fallback: Verified Gmail SMTP (only when EMAIL_WEBHOOK_URL is not set)
     let smtpError: any = null;
     try {
       const { transporter, config } = await getVerifiedTransporter();
       await transporter.sendMail({
         from: getFromAddress(config.user),
         to: normalizedEmail,
-        subject: `رمز إعادة تعيين كلمة المرور: ${resetCode} - GlucoSense AI`,
+        subject: resetSubject,
         html: resetHtml,
       });
       return res.json({ success: true, provider: 'smtp', code: resetCode });
@@ -3037,7 +3282,7 @@ app.post('/api/email/send-reset-password', async (req, res) => {
     if (sb.resendApiKey) {
       const r = await sendResendEmail({
         to: normalizedEmail,
-        subject: `رمز إعادة تعيين كلمة المرور: ${resetCode} - GlucoSense AI`,
+        subject: resetSubject,
         html: resetHtml
       });
       if (r.ok) return res.json({ success: true, provider: 'resend', code: resetCode });
@@ -3212,6 +3457,25 @@ app.post('/api/email/send-report', async (req, res) => {
     `;
 
     const sb = resolveSupabaseConfig();
+    const webhook = resolveEmailWebhookConfig();
+
+    // 0. Primary: Google Apps Script HTTPS Relay (when EMAIL_WEBHOOK_URL is set)
+    if (webhook.configured) {
+      const whRes = await sendAppsScriptWebhookEmail({
+        to: recipient,
+        subject: reportSubject,
+        html: reportHtml,
+        attachments: mailAttachments
+      });
+      if (whRes.ok) {
+        return res.json({ success: true, provider: 'webhook', recipient, attachmentsCount: mailAttachments.length });
+      }
+      return res.status(whRes.status || 502).json({
+        success: false,
+        code: 'WEBHOOK_SEND_FAILED',
+        error: whRes.error || 'تعذر إرسال التقرير الطبي عبر Google Apps Script Relay.'
+      });
+    }
 
     // 1. Try Resend API (fast HTTP email with full PDF attachments)
     if (sb.resendApiKey) {
@@ -3239,7 +3503,7 @@ app.post('/api/email/send-report', async (req, res) => {
       }
     }
 
-    // 3. Fallback to Gmail SMTP
+    // 3. Local Development Fallback: Gmail SMTP (only when EMAIL_WEBHOOK_URL is not set)
     try {
       const { transporter, config } = await getVerifiedTransporter();
       await transporter.sendMail({
@@ -3255,7 +3519,7 @@ app.post('/api/email/send-report', async (req, res) => {
         return res.status(503).json({
           success: false,
           code: 'REPORT_MAILER_NEEDED',
-          error: 'بريد Supabase Auth مخصص لتفعيل الحسابات واستعادة كلمة المرور فقط؛ لإرسال التقارير الطبية مع مرفقات PDF يرجى إضافة RESEND_API_KEY أو SUPABASE_EMAIL_FUNCTION_URL في Settings → Secrets.'
+          error: 'بريد Supabase Auth مخصص لتفعيل الحسابات واستعادة كلمة المرور فقط؛ لإرسال التقارير الطبية يرجى ضبط EMAIL_WEBHOOK_URL أو RESEND_API_KEY.'
         });
       }
       const formatted = formatSmtpError(smtpErr);

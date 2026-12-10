@@ -1,5 +1,6 @@
 import { RiskAssessment } from '../types';
 import { FirebaseService } from './firebaseService';
+import { apiUrl } from './apiBase';
 
 export interface MLPredictionInput {
   age: number;
@@ -91,7 +92,7 @@ export interface ModelSchemaResponse {
  */
 export async function fetchActiveModelInfo(): Promise<LiveModelInfo> {
   try {
-    const res = await fetch('/api/ml/model');
+    const res = await fetch(apiUrl('/api/ml/model'));
     if (!res.ok) throw new Error('Failed to load model status');
     const data = await res.json();
     return {
@@ -109,7 +110,7 @@ export async function fetchActiveModelInfo(): Promise<LiveModelInfo> {
  */
 export async function fetchModelSchema(): Promise<ModelSchemaResponse | null> {
   try {
-    const res = await fetch('/api/ml/schema');
+    const res = await fetch(apiUrl('/api/ml/schema'));
     if (!res.ok) return null;
     const data = await res.json();
     return data.schema || null;
@@ -147,7 +148,7 @@ export async function trainModelWithDataset(payload: {
     }
   }
 
-  const res = await fetch('/api/ml/train', {
+  const res = await fetch(apiUrl('/api/ml/train'), {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -179,7 +180,7 @@ export async function resetTrainedModel(
       headers['Authorization'] = `Bearer ${idToken}`;
     }
   }
-  const res = await fetch('/api/ml/model', { method: 'DELETE', headers });
+  const res = await fetch(apiUrl('/api/ml/model'), { method: 'DELETE', headers });
   return await res.json();
 }
 
@@ -270,7 +271,7 @@ export async function predictRiskWithLiveModel(
   userId: string
 ): Promise<RiskAssessment> {
   try {
-    const res = await fetch('/api/ml/predict', {
+    const res = await fetch(apiUrl('/api/ml/predict'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input)

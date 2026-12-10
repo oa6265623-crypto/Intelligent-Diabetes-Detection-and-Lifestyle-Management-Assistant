@@ -7,6 +7,7 @@ import { calculateMLRiskScore, predictRiskWithLiveModel, MLPredictionInput } fro
 import { interpretGlucoseReading, convertGlucose } from './glucoseAnalysis';
 import { FirebaseService } from './firebaseService';
 import { EmailService } from './emailService';
+import { apiUrl } from './apiBase';
 
 const STORAGE_KEYS = {
   USERS: 'diabetes_app_users',
@@ -149,7 +150,7 @@ export class ApiService {
 
   static async checkBackendHealth(): Promise<{ status: 'healthy' | 'offline'; mode: string; url: string }> {
     try {
-      const res = await fetch('/api/ml/model');
+      const res = await fetch(apiUrl('/api/ml/model'));
       if (res.ok) {
         const data = await res.json();
         return {
@@ -378,7 +379,7 @@ export class ApiService {
 
     // 1. Server-verified fixed test account (test@omar.com — honors Admin promotion if promoted)
     if (normalizedEmail === 'test@omar.com') {
-      const res = await fetch('/api/auth/test-user-login', {
+      const res = await fetch(apiUrl('/api/auth/test-user-login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: normalizedEmail, password: pass })
@@ -408,7 +409,7 @@ export class ApiService {
 
     // 2. Try server registry + Firebase cloud verification (handles clickable link activation, promoted admins, and fresh cloud containers)
     try {
-      const serverRes = await fetch('/api/auth/login', {
+      const serverRes = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: normalizedEmail, password: pass })
@@ -495,7 +496,7 @@ export class ApiService {
         if (isCloudAdmin) {
           try {
             const fbIdToken = await fbUser.getIdToken();
-            const exRes = await fetch('/api/admin/exchange-firebase-token', {
+            const exRes = await fetch(apiUrl('/api/admin/exchange-firebase-token'), {
               method: 'POST',
               headers: { Authorization: `Bearer ${fbIdToken}` }
             });
@@ -665,7 +666,7 @@ export class ApiService {
 
     // Also register securely on server so activation link, login, and admin user management stay in sync
     try {
-      const regRes = await fetch('/api/auth/register-record', {
+      const regRes = await fetch(apiUrl('/api/auth/register-record'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -740,7 +741,7 @@ export class ApiService {
 
     // Always notify server check endpoint so server user registry is also marked emailVerified=true
     try {
-      const verifyRes = await fetch('/api/email/check-verification', {
+      const verifyRes = await fetch(apiUrl('/api/email/check-verification'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: normalizedEmail, code: inputCode })
@@ -866,7 +867,7 @@ export class ApiService {
 
     // Verify & apply password reset directly on server so scrypt hash stays authoritative
     try {
-      const resetRes = await fetch('/api/auth/reset-password', {
+      const resetRes = await fetch(apiUrl('/api/auth/reset-password'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: normalizedEmail, code: inputCode, newPassword })
@@ -920,7 +921,7 @@ export class ApiService {
 
     const authHeaders = await this.getAuthBearerHeader();
     try {
-      const syncRes = await fetch('/api/auth/sync-profile', {
+      const syncRes = await fetch(apiUrl('/api/auth/sync-profile'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
@@ -1358,7 +1359,7 @@ export class ApiService {
         if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
       }
       if (headers['Authorization']) {
-        const res = await fetch('/api/admin/users', { headers });
+        const res = await fetch(apiUrl('/api/admin/users'), { headers });
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data?.users)) {
@@ -1579,7 +1580,7 @@ export class ApiService {
         if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
       }
 
-      const res = await fetch('/api/admin/users/role', {
+      const res = await fetch(apiUrl('/api/admin/users/role'), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -1649,7 +1650,7 @@ export class ApiService {
       if (idToken) headers['Authorization'] = `Bearer ${idToken}`;
     }
 
-    const res = await fetch(`/api/admin/users/${encodeURIComponent(userId || targetEmail)}`, {
+    const res = await fetch(apiUrl(`/api/admin/users/${encodeURIComponent(userId || targetEmail)}`), {
       method: 'PATCH',
       headers,
       body: JSON.stringify({
@@ -1698,7 +1699,7 @@ export class ApiService {
       }
       if (headers['Authorization']) {
         const queryStr = targetEmail ? `?email=${encodeURIComponent(targetEmail)}` : '';
-        const delRes = await fetch(`/api/admin/users/${encodeURIComponent(userId || targetEmail)}${queryStr}`, {
+        const delRes = await fetch(apiUrl(`/api/admin/users/${encodeURIComponent(userId || targetEmail)}${queryStr}`), {
           method: 'DELETE',
           headers
         });
@@ -1871,7 +1872,7 @@ export class ApiService {
     // Sync profile changes to server registry with owner Bearer authentication
     const authHeaders = await this.getAuthBearerHeader();
     try {
-      const syncRes = await fetch('/api/auth/sync-profile', {
+      const syncRes = await fetch(apiUrl('/api/auth/sync-profile'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({

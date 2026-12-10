@@ -1,0 +1,47 @@
+# Secrets & local environment files (NEVER bake into image)
+.env
+.env.*
+backend/.env
+backend/.env.*
+firebase-applet-config.json
+
+# Git & editor metadata
+.git
+.gitignore
+.aistudio
+.vscode
+.idea
+*.swp
+*.swo
+
+# Dependencies & build artifacts
+node_modules
+dist
+build
+coverage
+.vite
+*.tsbuildinfo
+
+# Python / optional FastAPI backend & caches
+__pycache__
+*.py[cod]
+.venv
+venv
+.pytest_cache
+.mypy_cache
+backend
+
+# Runtime server state & local secret files (keep data/trained_model.json & CSV datasets)
+data/session_secret.json
+data/users_registry.json
+data/admin_roles.json
+data/deleted_users.json
+data/demoted_admins.json
+data/admin_password.json
+data/ml_admin_key.json
+
+# Logs & OS clutter
+logs
+*.log
+.DS_Store
+Thumbs.db
