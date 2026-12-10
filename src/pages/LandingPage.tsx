@@ -2,9 +2,9 @@ import React from 'react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
 import { DisclaimerBanner } from '../components/DisclaimerBanner';
-import { 
-  Activity, BrainCircuit, LineChart, UtensilsCrossed, 
-  MessageSquareWarning, ShieldCheck, ArrowRight, CheckCircle2,
+import {
+  BrainCircuit, LineChart, UtensilsCrossed,
+  MessageSquareWarning, ArrowRight,
   FileText, HeartPulse, Sparkles, BookOpen
 } from 'lucide-react';
 

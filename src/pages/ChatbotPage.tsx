@@ -5,15 +5,11 @@ import { ApiService } from '../services/api';
 import { ChatMessage } from '../types';
 import { DisclaimerBanner } from '../components/DisclaimerBanner';
 import {
-  MessageSquareWarning,
   Send,
-  Sparkles,
   AlertTriangle,
   History,
   UtensilsCrossed,
-  PhoneCall,
   Info,
-  BookOpen,
   Bot,
   User as UserIcon,
   Phone

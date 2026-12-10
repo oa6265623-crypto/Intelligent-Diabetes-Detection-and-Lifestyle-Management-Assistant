@@ -4,17 +4,13 @@ import { HEALTH_ARTICLES, DAILY_TIPS } from '../data/mockHealthData';
 import { HealthArticle } from '../types';
 import { DisclaimerBanner } from '../components/DisclaimerBanner';
 import {
-  BookOpenCheck,
   Search,
   Clock,
   Sparkles,
   ArrowRight,
   ArrowLeft,
-  Bookmark,
-  Share2,
   ExternalLink,
-  ShieldCheck,
-  CheckCircle2
+  ShieldCheck
 } from 'lucide-react';
 
 export const EducationPage: React.FC = () => {

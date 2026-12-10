@@ -9,13 +9,8 @@ import {
   Droplet,
   CheckCircle2,
   AlertCircle,
-  Clock,
   Trash2,
-  Sparkles,
-  Info,
-  Calendar,
-  Layers,
-  Heart
+  Sparkles
 } from 'lucide-react';
 
 interface DailyTrackingPageProps {

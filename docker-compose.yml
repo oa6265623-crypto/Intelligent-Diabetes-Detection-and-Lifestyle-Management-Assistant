@@ -1,20 +1,18 @@
-version: '3.8'
-
 services:
   db:
     image: postgres:16-alpine
     container_name: diabetes_postgres
     restart: always
     environment:
-      POSTGRES_USER: diabetes_user
-      POSTGRES_PASSWORD: secure_local_password_2026
-      POSTGRES_DB: diabetes_assistant_db
+      POSTGRES_USER: ${POSTGRES_USER:-diabetes_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-diabetes_assistant_db}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U diabetes_user -d diabetes_assistant_db"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-diabetes_user} -d ${POSTGRES_DB:-diabetes_assistant_db}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -29,14 +27,13 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql://diabetes_user:secure_local_password_2026@db:5432/diabetes_assistant_db
-      SECRET_KEY: fyp_diabetes_secret_production_key_random_64_bits
-      ENVIRONMENT: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-diabetes_user}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-diabetes_assistant_db}
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      ENVIRONMENT: ${ENVIRONMENT:-production}
     ports:
       - "8000:8000"
     command: >
-      sh -c "alembic upgrade head &&
-             python train_model.py &&
+      sh -c "python train_model.py &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000"
 
   frontend:
@@ -47,6 +44,8 @@ services:
     restart: always
     depends_on:
       - backend
+    env_file:
+      - .env
     ports:
       - "3000:3000"
 

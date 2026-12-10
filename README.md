@@ -1,221 +1,165 @@
-# Intelligent Diabetes Detection and Lifestyle Management Assistant Using Machine Learning
+# GlucoSense AI — Intelligent Diabetes Detection & Lifestyle Management Assistant
 
-> **University Final Year Project (FYP)**  
-> **Faculty of Computing & Information Technology / Health Informatics**  
-> *A full-stack, bilingual clinical self-management and machine-learning risk stratification platform.*
+A full-stack, bilingual (**English / Arabic RTL**) digital health platform for daily blood glucose tracking, machine-learning diabetes risk estimation, culturally tailored meal planning, emergency triage guidance, medical PDF report generation, and role-based administration.
 
----
-
-## 1. Project Overview & Clinical Objectives
-
-Diabetes Mellitus represents one of the most critical chronic public health challenges worldwide. This project delivers an intelligent, end-to-end digital health platform designed to assist individuals in monitoring daily blood glucose, estimating estimated diabetes risk via an ensemble **Random Forest** classification pipeline, tracking longitudinal glycemic trajectories with **Chart.js**, exploring culturally adaptable Mediterranean and Middle Eastern nutrition, accessing deterministic emergency triage protocols, and generating audit-ready medical PDF reports.
-
-> **Ethical & Medical Notice:**  
-> This software is strictly an academic, self-management, and risk estimation tool. It does **not** diagnose medical conditions, replace qualified clinicians, or authorize medication/insulin alterations without professional supervision.
+> **Medical Disclaimer:** This application is an educational, self-management, and risk estimation tool. It does **not** diagnose medical conditions, replace qualified healthcare professionals, or authorize changes to medication or insulin dosages.
 
 ---
 
-## 2. System Architecture
+## Key Features
+
+- **Machine Learning Risk Assessment:** Multi-cohort trained Random Forest ensemble (`server/mlTrainer.ts` + optional FastAPI scikit-learn pipeline) evaluating clinical & lifestyle biomarkers with transparent factor explanations and model evaluation metrics (Accuracy, Precision, Recall, F1, ROC-AUC).
+- **Daily Blood Glucose Tracking:** Multi-timing logging (`fasting`, `pre-meal`, `post-meal`, `bedtime`, `random`) with automatic `mg/dL` ↔ `mmol/L` conversion and instant clinical range classification.
+- **Interactive Analytics Dashboard:** Three responsive **Chart.js** visualizations covering longitudinal glucose trends, timing-based averages, and clinical category distribution.
+- **Bilingual Support (EN / AR):** Seamless English (LTR) and Arabic (RTL) switching across every page, chart, and report.
+- **Nutrition & Meal Assistant:** Low-glycemic Mediterranean and Middle Eastern meal recommendations organized by Breakfast, Lunch, and Dinner.
+- **Bilingual Health Assistant & Emergency Triage:** Guided workflows for acute hypoglycemia and hyperglycemia with customizable emergency hotlines.
+- **Medical History & PDF Reports:** Searchable, filterable reading logs with one-click clinical PDF export (`jsPDF`) and optional email delivery.
+- **Cloud Persistence & Role-Based Admin Console:** Firebase Auth + Cloud Firestore per-user data isolation, strict Firestore security rules, and an admin console for user management, real-time role promotion/demotion, and ML model diagnostics.
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+|---|---|
+| **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4, Chart.js, react-chartjs-2, Lucide React, jsPDF |
+| **Full-Stack Server** | Node.js, Express, TypeScript (`tsx`), Nodemailer, Custom Random Forest ML Trainer |
+| **Cloud Database & Auth** | Firebase Authentication, Cloud Firestore (with hardened `firestore.rules`) |
+| **Optional Python ML Backend** | Python 3.10+, FastAPI, SQLAlchemy 2, PostgreSQL, Pydantic v2, scikit-learn, Pandas, NumPy |
+| **Containerization** | Docker & Docker Compose |
+
+---
+
+## Project Structure
 
 ```text
-diabetes-assistant/
-├── src/                          # Modern React 19 + TypeScript + Tailwind Frontend
-│   ├── components/               # Navbar, Sidebar, ReadingModal, EmergencyModal, DisclaimerBanner
-│   ├── contexts/                 # AuthContext, HealthDataContext
-│   ├── data/                     # Seed patient & admin accounts, articles, meal plans, emergency flows
-│   ├── i18n/                     # Bilingual translation dictionary (English & Arabic RTL/LTR)
-│   ├── pages/                    # 12 Full Application Pages:
-│   │   ├── LandingPage.tsx       # Project intro, hero, architectural pillars, disclaimers
-│   │   ├── LoginPage.tsx         # Secure sign-in with quick patient & admin test credentials
-│   │   ├── RegisterPage.tsx      # Full biometric & vitals registration with BMI calculation
-│   │   ├── DashboardPage.tsx     # Metrics cards, 3 Chart.js graphs, quick action links
-│   │   ├── RiskAssessmentPage.tsx# Random Forest classifier scoring & model metrics inspector
-│   │   ├── DailyTrackingPage.tsx # Glucose logger with unit conversion & instant triage
-│   │   ├── MealAssistantPage.tsx # Breakfast, Lunch, Dinner with Arab/Mediterranean options
-│   │   ├── ChatbotPage.tsx       # Bilingual Arabic/English assistant with emergency workflows
-│   │   ├── HistoryPage.tsx       # Searchable & filterable reading table with jsPDF export
-│   │   ├── EducationPage.tsx     # Evidence-based articles with scientific citations & daily tip
-│   │   ├── ProfilePage.tsx       # Biometric settings, RTL switch, password update, account deletion
-│   │   └── AdminDashboardPage.tsx# Usage stats, user role management, system health console
-│   ├── services/                 # API client, jsPDF engine, scikit-learn scoring engine
-│   └── types/                    # Comprehensive TypeScript data interfaces
-├── backend/                      # Production Python FastAPI REST Backend
-│   ├── app/
-│   │   ├── api/routers/          # auth, readings, risk, dashboard, chat, education, admin
-│   │   ├── core/                 # JWT security, bcrypt password hashing, Pydantic settings
-│   │   ├── database/             # PostgreSQL SQLAlchemy engine & SessionLocal
-│   │   ├── ml/                   # Dedicated prediction service & model.joblib artifact
-│   │   ├── models/               # SQLAlchemy models (User, Reading, RiskAssessment, Content)
-│   │   ├── schemas/              # Pydantic v2 validation models
-│   │   └── main.py               # FastAPI application entrypoint with OpenAPI/Swagger docs
-│   ├── tests/                    # Pytest automated test suite (auth, readings, ML, chat)
-│   ├── train_model.py            # Random Forest training script on Pima/CDC clinical indicators
-│   ├── requirements.txt          # Python dependencies
-│   └── .env.example              # Backend environment template
-├── docker-compose.yml            # Complete containerization (PostgreSQL + FastAPI + React)
-├── metadata.json                 # AI Studio applet configuration
-├── package.json                  # Frontend dependencies
-└── README.md                     # Complete project documentation
+.
+├── src/                        # React 19 + TypeScript + Tailwind CSS frontend
+│   ├── components/             # Shared UI (Navbar, Sidebar, ReadingModal, EmergencyModal, DisclaimerBanner)
+│   ├── contexts/               # AuthContext, HealthDataContext
+│   ├── data/                   # Educational articles, meal plans, emergency protocols
+│   ├── firebase/               # Env-driven Firebase Auth & Firestore initialization
+│   ├── i18n/                   # English (LTR) & Arabic (RTL) localization
+│   ├── pages/                  # Landing, Auth, Dashboard, Risk, Tracking, Meals, Chat, History, Education, Profile, Admin
+│   ├── services/               # API client, Firestore service, glucose analysis, PDF export, email client
+│   └── types/                  # Shared TypeScript interfaces
+├── server.ts                   # Express full-stack server (API routes, auth, email, ML endpoints, Vite middleware)
+├── server/mlTrainer.ts         # Multi-cohort Random Forest trainer & inference engine
+├── data/                       # Clinical benchmark CSV datasets & serialized trained_model.json
+├── backend/                    # Optional Python FastAPI + PostgreSQL + scikit-learn service
+│   ├── app/                    # Routers, SQLAlchemy models, Pydantic schemas, JWT security, ML predictor
+│   ├── tests/                  # Pytest automated API test suite
+│   ├── train_model.py          # Reproducible scikit-learn Random Forest training script
+│   └── requirements.txt        # Python dependencies
+├── firestore.rules             # Hardened Cloud Firestore RBAC & per-user ownership rules
+├── firebase-blueprint.json     # Firestore data model & schema definitions
+├── docker-compose.yml          # Env-driven PostgreSQL + FastAPI + React container setup
+├── .env.example                # Environment variable template (no secrets)
+└── package.json                # Node.js / Vite / Express dependencies & scripts
 ```
 
 ---
 
-## 3. Technology Stack
-
-- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS, Chart.js, react-chartjs-2, Lucide React, jsPDF.
-- **Backend:** Python 3.10+, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, python-jose (JWT), passlib (Bcrypt).
-- **Machine Learning:** Scikit-learn (RandomForestClassifier, StandardScaler), Pandas, NumPy, Joblib.
-- **Database:** PostgreSQL (with SQLite compatibility for fast local testing).
-- **Internationalization:** Full English (LTR) and Arabic (RTL) localization with Cairo typography.
-
----
-
-## 4. Quick Start: Interactive Preview Mode
-
-In the current live development environment, the application is pre-configured to run with an **Interactive Client Simulation Engine**:
-1. You can immediately access the app in your browser on port `3000`.
-2. Two pre-configured demonstration accounts are available with one-click fill on the Sign In page:
-   - **Patient Demo:** `patient@university.edu` / `PatientPass2026!`
-   - **Admin Demo:** `admin@university.edu` / `AdminPass2026!`
-3. 12 longitudinal historical readings are already seeded so all three **Chart.js** charts and history tables are populated with real clinical distributions.
-4. You can log new readings, switch between `mg/dL` and `mmol/L`, toggle between **English** and **العربية (RTL)**, run machine learning risk evaluations, chat with the bilingual assistant, and export audit-ready PDF reports.
-
----
-
-## 5. Local Setup & Production Deployment
+## Local Installation & Setup
 
 ### Prerequisites
-- Node.js (v18.0.0 or higher) & npm
-- Python (v3.10 or higher) & pip
-- PostgreSQL 16 (optional if using Docker)
-- Git
 
----
+- **Node.js** `v18+` (with `npm` or `bun`)
+- **Firebase project** with Authentication (Email/Password and/or Google) and Cloud Firestore enabled
+- *(Optional)* **Python 3.10+** and **PostgreSQL 16** if you also want to run the standalone FastAPI backend
 
-### Step 1: Clone and Configure Environment
+### 1. Clone the Repository
 
 ```bash
-git clone <repository-url>
-cd diabetes-assistant
+git clone <your-repository-url>
+cd glucosense-diabetes-assistant
+```
 
-# Setup frontend environment
+### 2. Configure Environment Variables
+
+Create your local `.env` file from the provided template:
+
+```bash
 cp .env.example .env
-
-# Setup backend environment
-cp backend/.env.example backend/.env
 ```
 
----
+Open `.env` and fill in your own values (never commit `.env` to Git):
 
-### Step 2: Backend Setup (FastAPI & PostgreSQL)
+```env
+# Server
+PORT=3000
+APP_URL=http://localhost:3000
 
-#### On Linux / macOS:
-```bash
-cd backend
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
+# Firebase Web App Configuration (from Firebase Console -> Project Settings)
+VITE_FIREBASE_API_KEY=your_firebase_web_api_key
+VITE_FIREBASE_AUTH_DOMAIN=your-project.firebaseapp.com
+VITE_FIREBASE_PROJECT_ID=your-project-id
+VITE_FIREBASE_STORAGE_BUCKET=your-project.firebasestorage.app
+VITE_FIREBASE_MESSAGING_SENDER_ID=your_sender_id
+VITE_FIREBASE_APP_ID=your_app_id
+VITE_FIREBASE_DATABASE_ID=(default)
+
+# Server-Side Admin Credentials (set strong values before deploying)
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=your_strong_admin_password
+ML_ADMIN_API_KEY=your_strong_ml_api_key
 ```
 
-#### On Windows PowerShell:
-```powershell
-cd backend
-python -m venv venv
-.\venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-```
+> **Optional Email Delivery:** If you want automated PDF medical report emails or verification emails, configure either `RESEND_API_KEY`, `SUPABASE_*`, or `SMTP_USER` / `SMTP_PASS` (Gmail App Password) in `.env`.
 
----
+### 3. Deploy Firestore Security Rules
 
-### Step 3: Train Machine Learning Model Pipeline
-
-Train the Random Forest classifier using the reproducible training script:
-
-```bash
-# From the backend directory:
-python train_model.py
-```
-
-**Training Output & Evaluation Metrics:**
-- **Accuracy:** ~79.2%
-- **Precision:** ~76.4%
-- **Recall (Sensitivity):** ~71.8%
-- **F1-Score:** ~74.0%
-- **ROC-AUC:** ~0.835
-- Serialized output: `backend/app/ml/model.joblib`
-
----
-
-### Step 4: Run Backend Automated Tests (Pytest)
+Deploy the included `firestore.rules` to your Firebase project via the Firebase CLI (and review them to ensure they match your project's admin email and deployment policies):
 
 ```bash
-# Execute the automated test suite:
-pytest tests/ -v
+firebase deploy --only firestore:rules
 ```
 
-All tests verify registration validation, duplicate email prevention, authenticated route protection, reading analysis, ML scoring, and emergency triggers.
-
----
-
-### Step 5: Start the FastAPI Backend Server
+### 4. Install Dependencies & Start the App
 
 ```bash
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-```
-- Swagger Interactive Documentation: [http://localhost:8000/docs](http://localhost:8000/docs)
-- ReDoc Documentation: [http://localhost:8000/redoc](http://localhost:8000/redoc)
-
----
-
-### Step 6: Frontend Setup (React & Vite)
-
-In a new terminal window:
-
-```bash
-# From repository root:
 npm install
-npm run build
 npm run dev
 ```
 
-Visit [http://localhost:3000](http://localhost:3000) to view the live dashboard.
+Open [http://localhost:3000](http://localhost:3000) in your browser.
+
+### 5. Build for Production
+
+```bash
+npm run build
+NODE_ENV=production npm start
+```
 
 ---
 
-### Step 7: One-Command Launch with Docker Compose
+## Optional: Running the Standalone Python FastAPI Backend
 
-To spin up PostgreSQL, the FastAPI backend, and the React frontend simultaneously:
+If you want to run the PostgreSQL + scikit-learn FastAPI microservice alongside or independently:
+
+```bash
+cd backend
+cp .env.example .env   # Fill in DATABASE_URL, SECRET_KEY, and optional SMTP settings
+python3 -m venv venv
+source venv/bin/activate   # On Windows: .\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python train_model.py
+pytest tests/ -v
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+Or run the full Docker stack after setting `POSTGRES_PASSWORD` and `SECRET_KEY` in `.env`:
 
 ```bash
 docker compose up --build -d
 ```
 
-- Web Application: [http://localhost:3000](http://localhost:3000)
-- API Documentation: [http://localhost:8000/docs](http://localhost:8000/docs)
-- PostgreSQL Database: `localhost:5432`
-
 ---
 
-## 6. Key Features Implemented
+## Security & Privacy Highlights
 
-1. **Machine Learning Risk Stratification:** Transparent probability scoring utilizing Random Forest feature splits (Age, BMI, Family History, Physical Activity, BP, Fasting Glucose) with transparent explanations.
-2. **Longitudinal Glycemic Tracking:** Multi-period tracking (fasting, pre-meal, post-meal, bedtime, random) with dynamic unit conversion (`1 mmol/L ≈ 18 mg/dL`).
-3. **Interactive Visualizations (Chart.js):**
-   - Line chart for longitudinal trends with baseline threshold.
-   - Bar chart for comparative averages by measurement timing.
-   - Doughnut chart for clinical category distribution.
-4. **Personalized Nutrition & Meal Assistant:** Evidence-based meals categorized by Breakfast, Lunch, and Dinner with portion awareness and Arab/Mediterranean cultural adaptations.
-5. **Bilingual Chatbot & Emergency Guidance:** Complete Arabic (RTL) and English support with quick-action buttons and critical emergency workflows for acute hypoglycemia and hyperglycemia.
-6. **Searchable History & PDF Medical Export:** Table filtering by date, timing, and classification, with one-click export of clinical summaries via `jsPDF`.
-7. **Health Education & Daily Tips:** Peer-reviewed knowledge articles with citations (ADA, ACSM, Harvard) and rotating metabolic tips.
-8. **Role-Based Admin Console:** User account management, emergency hotline configuration, and ML diagnostic health checks.
-
----
-
-## 7. Security & Privacy Safeguards
-
-- Password hashing using **Bcrypt** with salt work factor.
-- Stateless **JWT access tokens** with expiration.
-- User data isolation: all reading endpoints enforce authenticated user ownership.
-- Data deletion: users can permanently purge their account and health records under GDPR/ethical guidelines.
-- Medical disclaimers prominently surfaced across every page.
+- All private API keys, SMTP credentials, database URLs, and admin passwords are loaded exclusively from environment variables (`.env` is gitignored).
+- User health readings and profiles are strictly isolated per authenticated user via server-side checks and Cloud Firestore security rules.
+- Admin actions (role promotion/demotion, user deletion, ML retraining) require verified admin authentication, and demoting an admin immediately invalidates their admin token.
+- Session signing secrets fall back to an ephemeral in-memory random key when `SESSION_SECRET` is not set and are never written to local files.

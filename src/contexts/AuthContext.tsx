@@ -317,7 +317,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (err?.message?.includes('تم حذف هذا الحساب')) throw err;
       }
 
-      const finalIsAdmin = Boolean(isCloudAdmin || nextAdminToken);
+      const finalIsAdmin = profile ? isCloudAdmin : Boolean(isCloudAdmin || nextAdminToken);
+      if (!finalIsAdmin) {
+        nextAdminToken = null;
+      }
 
       if (!profile) {
         profile = {
@@ -337,9 +340,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           updatedAt: new Date().toISOString()
         };
         await FirebaseService.saveUserProfile(profile);
-      } else if (profile.role !== (finalIsAdmin ? 'admin' : 'user')) {
-        profile = { ...profile, role: finalIsAdmin ? 'admin' : 'user' };
+      } else if (finalIsAdmin && profile.role !== 'admin') {
+        profile = { ...profile, role: 'admin' };
         await FirebaseService.saveUserProfile(profile).catch(() => {});
+      } else if (!finalIsAdmin && profile.role !== 'user') {
+        profile = { ...profile, role: 'user' };
       }
 
       ApiService.upsertUserRecord(profile);

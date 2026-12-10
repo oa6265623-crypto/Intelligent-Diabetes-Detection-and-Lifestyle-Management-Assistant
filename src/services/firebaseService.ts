@@ -453,7 +453,6 @@ export class FirebaseService {
    */
   static async getAllUsers(): Promise<User[]> {
     if (!auth.currentUser) return [];
-    const path = 'users';
     try {
       const [usersSnap, adminsSnap] = await Promise.all([
         getDocs(query(collection(db, 'users'), limit(300))),
@@ -619,6 +618,15 @@ export class FirebaseService {
   static async saveUserProfile(user: User): Promise<void> {
     if (!auth.currentUser || isDemoId(user.id)) return;
     const sanitized = sanitizeUserForFirestore(user);
+    if (sanitized.id !== auth.currentUser.uid) {
+      const callerIsAdmin = await this.isCurrentUserCloudAdmin();
+      if (!callerIsAdmin) return;
+    } else if (sanitized.role === 'admin') {
+      const callerIsAdmin = await this.isCurrentUserCloudAdmin();
+      if (!callerIsAdmin) {
+        sanitized.role = 'user';
+      }
+    }
     const path = `users/${sanitized.id}`;
     try {
       await setDoc(doc(db, 'users', sanitized.id), sanitized, { merge: true });

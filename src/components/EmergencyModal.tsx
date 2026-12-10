@@ -2,9 +2,8 @@ import React, { useState } from 'react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { EMERGENCY_FLOWS } from '../data/mockHealthData';
 import { ApiService } from '../services/api';
-import { 
-  X, AlertTriangle, PhoneCall, ShieldAlert, 
-  HelpCircle, CheckCircle2, ChevronRight 
+import {
+  X, AlertTriangle, PhoneCall, ShieldAlert, CheckCircle2
 } from 'lucide-react';
 
 interface EmergencyModalProps {

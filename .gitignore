@@ -1,8 +1,64 @@
+# Dependencies
 node_modules/
-build/
+.pnp
+.pnp.js
+
+# Build & output artifacts
 dist/
+build/
 coverage/
-.DS_Store
-*.log
-.env*
+*.tsbuildinfo
+.vite/
+
+# Environment & Secrets (NEVER commit real credentials)
+.env
+.env.*
 !.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+firebase-applet-config.json
+
+# Runtime server state & local secret files (keep public datasets & trained_model.json)
+data/session_secret.json
+data/users_registry.json
+data/admin_roles.json
+data/deleted_users.json
+data/demoted_admins.json
+data/admin_password.json
+data/ml_admin_key.json
+
+# Python / FastAPI backend
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+venv/
+.venv/
+env/
+.pytest_cache/
+.mypy_cache/
+*.db
+*.sqlite
+*.sqlite3
+backend/app/ml/*.joblib
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+bun-debug.log*
+
+# OS & IDE clutter
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.aistudio/

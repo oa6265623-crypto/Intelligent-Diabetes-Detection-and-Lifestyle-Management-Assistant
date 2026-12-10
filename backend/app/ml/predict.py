@@ -1,9 +1,13 @@
+import logging
 import os
 import joblib
 import numpy as np
 import pandas as pd
 from typing import Dict, Any, Tuple, List
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
 
 class DiabetesPredictor:
     def __init__(self, model_path: str = settings.MODEL_PATH):
@@ -15,12 +19,12 @@ class DiabetesPredictor:
         if os.path.exists(self.model_path):
             try:
                 self.pipeline = joblib.load(self.model_path)
-                print(f"[+] Loaded trained Random Forest model from {self.model_path}")
+                logger.info("Loaded trained Random Forest model from %s", self.model_path)
             except Exception as e:
-                print(f"[-] Could not load model from {self.model_path}: {e}")
+                logger.warning("Could not load model from %s: %s", self.model_path, e)
                 self.pipeline = None
         else:
-            print(f"[*] Model artifact not found at {self.model_path}. Fallback calibration active.")
+            logger.info("Model artifact not found at %s; using calibrated fallback.", self.model_path)
 
     def predict(self, features: Dict[str, Any]) -> Tuple[float, str, str, List[str], List[str]]:
         """

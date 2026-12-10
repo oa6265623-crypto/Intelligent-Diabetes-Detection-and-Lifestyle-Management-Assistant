@@ -28,8 +28,6 @@ import {
   UtensilsCrossed,
   MessageSquareWarning,
   Sparkles,
-  AlertCircle,
-  Clock,
   ArrowUpRight,
   ArrowDownRight,
   Minus
@@ -56,8 +54,7 @@ interface DashboardPageProps {
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({
   onNavigate,
-  onOpenQuickAdd,
-  onOpenEmergency
+  onOpenQuickAdd
 }) => {
   const { t, isRtl } = useLanguage();
   const { user } = useAuth();

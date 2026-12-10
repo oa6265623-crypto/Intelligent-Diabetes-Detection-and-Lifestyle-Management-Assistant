@@ -32,8 +32,10 @@ const TEST_USER_EMAIL = rawEnvTestEmail.includes('@') ? rawEnvTestEmail : FIXED_
 
 app.use(express.json({ limit: '15mb' }));
 
-// Read Firebase public web apiKey for verifying Firebase Auth ID tokens
+// Read Firebase public web apiKey for verifying Firebase Auth ID tokens (env first, local fallback)
 function getFirebaseWebApiKey(): string | null {
+  const envKey = (process.env.VITE_FIREBASE_API_KEY || process.env.FIREBASE_API_KEY || '').trim();
+  if (envKey) return envKey;
   try {
     const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
     if (!fs.existsSync(cfgPath)) return null;
@@ -63,9 +65,10 @@ const ADMIN_ROLES_PATH = path.resolve(DATA_DIR, 'admin_roles.json');
 const DEMOTED_ADMINS_PATH = path.resolve(DATA_DIR, 'demoted_admins.json');
 const SERVER_USERS_PATH = path.resolve(DATA_DIR, 'users_registry.json');
 const DELETED_USERS_PATH = path.resolve(DATA_DIR, 'deleted_users.json');
-const SESSION_SECRET_PATH = path.resolve(DATA_DIR, 'session_secret.json');
-const PRIMARY_ADMIN_FIREBASE_UID = 'Iilw69fCX9QEJxJc3wXf5vKUmBj2';
-const OWNER_ADMIN_EMAIL = 'oa6265623@gmail.com';
+const PRIMARY_ADMIN_FIREBASE_UID =
+  (process.env.PRIMARY_ADMIN_FIREBASE_UID || '').trim() || 'Iilw69fCX9QEJxJc3wXf5vKUmBj2';
+const OWNER_ADMIN_EMAIL =
+  (process.env.OWNER_ADMIN_EMAIL || '').trim().toLowerCase() || 'oa6265623@gmail.com';
 
 function assertInsideDataDir(targetPath: string) {
   const resolved = path.resolve(targetPath);
@@ -74,33 +77,9 @@ function assertInsideDataDir(targetPath: string) {
   }
 }
 
-function loadOrCreateSessionSecret(): string {
-  const envSecret = (process.env.SESSION_SECRET || '').trim();
-  if (envSecret) return envSecret;
-  try {
-    assertInsideDataDir(SESSION_SECRET_PATH);
-    if (fs.existsSync(SESSION_SECRET_PATH)) {
-      const parsed = JSON.parse(fs.readFileSync(SESSION_SECRET_PATH, 'utf-8'));
-      if (parsed && typeof parsed.secret === 'string' && parsed.secret.length >= 32) {
-        return parsed.secret;
-      }
-    }
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    const generated = crypto.randomBytes(32).toString('hex');
-    fs.writeFileSync(
-      SESSION_SECRET_PATH,
-      JSON.stringify({ secret: generated, createdAt: new Date().toISOString() }, null, 2),
-      { encoding: 'utf-8', mode: 0o600 }
-    );
-    return generated;
-  } catch {
-    return crypto.randomBytes(32).toString('hex');
-  }
-}
-
-const SESSION_SIGNING_SECRET = loadOrCreateSessionSecret();
+// Read SESSION_SECRET from env or fall back to an ephemeral in-memory key (never written to disk)
+const SESSION_SIGNING_SECRET =
+  (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
 
 interface ClaimedKeyStore {
   salt: string;
@@ -441,14 +420,23 @@ async function verifyFirebaseAdminToken(idToken: string): Promise<boolean> {
   const cloudDeleted = await checkCloudFirestoreDocExists('deletedUsers', verified.uid, idToken);
   if (cloudDeleted) return false;
 
+  // 1. Authoritative Cloud Firestore /admins/{uid} document always grants admin
+  const hasCloudAdminDoc = await checkCloudFirestoreDocExists('admins', verified.uid, idToken);
+  if (hasCloudAdminDoc) return true;
+
+  // 2. If user's Cloud Firestore profile explicitly has role === 'user', honor demotion
+  const cloudProfile = await readCloudFirestoreUserProfile(verified.uid, idToken);
+  if (cloudProfile && cloudProfile.role === 'user') {
+    return false;
+  }
+
   const isDemoted = readDemotedAdmins().includes(verified.email);
   if (!isDemoted) {
     if (verified.uid === PRIMARY_ADMIN_FIREBASE_UID) return true;
     if (verified.email === OWNER_ADMIN_EMAIL && verified.emailVerified) return true;
     if (isAuthorizedAdminEmail(verified.email) && verified.emailVerified) return true;
   }
-  // Also honor real Cloud Firestore /admins/{uid} promotion directly
-  return await checkCloudFirestoreDocExists('admins', verified.uid, idToken);
+  return false;
 }
 
 async function requireMlAdminAuth(
@@ -539,12 +527,32 @@ app.post('/api/admin/exchange-firebase-token', async (req, res) => {
 
   const isDemotedOnServer = readDemotedAdmins().includes(verified.email);
   const hasCloudAdminDoc = await checkCloudFirestoreDocExists('admins', verified.uid, idToken);
+  const cloudProfile = !hasCloudAdminDoc
+    ? await readCloudFirestoreUserProfile(verified.uid, idToken)
+    : null;
+  const isDemotedInCloud = !hasCloudAdminDoc && cloudProfile?.role === 'user';
+
+  if (isDemotedInCloud) {
+    // Synchronize server demotion list with authoritative Cloud Firestore demotion
+    const demoted = readDemotedAdmins();
+    if (!demoted.includes(verified.email)) {
+      demoted.push(verified.email);
+      writeDemotedAdmins(demoted);
+    }
+    writePromotedAdmins(readPromotedAdmins().filter(e => e !== verified.email));
+    return res.json({
+      success: true,
+      isAdmin: false,
+      adminToken: null
+    });
+  }
+
   const isBootstrapAdmin =
     !isDemotedOnServer &&
     (verified.uid === PRIMARY_ADMIN_FIREBASE_UID ||
       (verified.email === OWNER_ADMIN_EMAIL && verified.emailVerified));
   const isCloudAdmin = hasCloudAdminDoc || isBootstrapAdmin;
-  const isServerAdmin = isAuthorizedAdminEmail(verified.email);
+  const isServerAdmin = !isDemotedOnServer && isAuthorizedAdminEmail(verified.email);
 
   if (hasCloudAdminDoc && !isServerAdmin) {
     writeDemotedAdmins(readDemotedAdmins().filter(e => e !== verified.email));
@@ -1450,6 +1458,8 @@ function cleanEnvSecret(raw?: string): string {
 }
 
 function getFirebaseProjectId(): string | null {
+  const envProjectId = (process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || '').trim();
+  if (envProjectId) return envProjectId;
   try {
     const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
     if (!fs.existsSync(cfgPath)) return null;
@@ -1672,6 +1682,8 @@ async function sendFirebaseVerificationEmail(params: {
 }
 
 function getFirebaseFirestoreDatabaseId(): string {
+  const envDbId = (process.env.VITE_FIREBASE_DATABASE_ID || process.env.FIREBASE_DATABASE_ID || '').trim();
+  if (envDbId) return envDbId;
   try {
     const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
     if (!fs.existsSync(cfgPath)) return '(default)';
@@ -3472,7 +3484,7 @@ app.delete('/api/ml/model', requireMlAdminAuth, (_req, res) => {
 async function startServer() {
   if (process.env.NODE_ENV === 'production') {
     app.use(express.static(path.resolve(__dirname, 'dist')));
-    app.get('*', (_req, res) => {
+    app.use((_req, res) => {
       res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
     });
   } else {

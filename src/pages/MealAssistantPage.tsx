@@ -2,15 +2,12 @@ import React, { useState } from 'react';
 import { useLanguage } from '../i18n/LanguageContext';
 import { MEAL_RECOMMENDATIONS } from '../data/mockHealthData';
 import { DisclaimerBanner } from '../components/DisclaimerBanner';
-import { 
-  UtensilsCrossed, 
-  Coffee, 
-  Sun, 
-  Moon, 
-  CheckCircle2, 
-  Sparkles, 
-  Scale, 
-  RefreshCw, 
+import {
+  UtensilsCrossed,
+  Coffee,
+  Sun,
+  Moon,
+  Scale,
   Globe2,
   HeartHandshake
 } from 'lucide-react';

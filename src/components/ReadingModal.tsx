@@ -3,8 +3,7 @@ import { useLanguage } from '../i18n/LanguageContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useHealthData } from '../contexts/HealthDataContext';
 import { MeasurementTiming, GlucoseUnit } from '../types';
-import { X, Droplet, Clock, CheckCircle2, AlertCircle } from 'lucide-react';
-import { convertGlucose } from '../services/glucoseAnalysis';
+import { X, Droplet, CheckCircle2, AlertCircle } from 'lucide-react';
 
 interface ReadingModalProps {
   isOpen: boolean;

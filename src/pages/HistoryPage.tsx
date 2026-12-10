@@ -4,24 +4,17 @@ import { useAuth } from '../contexts/AuthContext';
 import { useHealthData } from '../contexts/HealthDataContext';
 import { generateGlucoseReportPDF, generateGlucoseReportPDFBase64 } from '../services/pdfExport';
 import { convertGlucose } from '../services/glucoseAnalysis';
-import { Reading, MeasurementTiming, ReadingCategory } from '../types';
+import { Reading } from '../types';
 import { DisclaimerBanner } from '../components/DisclaimerBanner';
 import {
-  History,
   FileDown,
   Search,
-  Filter,
-  ArrowUpDown,
   Trash2,
   Eye,
   X,
   Droplet,
-  Calendar,
-  Clock,
-  Heart,
   ChevronLeft,
   ChevronRight,
-  Sparkles,
   Mail,
   Send,
   CheckCircle2,
