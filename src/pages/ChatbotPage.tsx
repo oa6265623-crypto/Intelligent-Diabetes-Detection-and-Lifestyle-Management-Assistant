@@ -78,7 +78,31 @@ export const ChatbotPage: React.FC<ChatbotPageProps> = ({ onNavigate, onOpenEmer
     setIsTyping(true);
 
     try {
-      const response = await ApiService.sendChatMessage(query, language);
+     let response: ChatMessage;
+      if (!textToSend) {
+        const res = await fetch('/api/assistant/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: query,
+            language,
+            history: messages.slice(-6).map(m => ({ sender: m.sender, content: m.content }))
+          })
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.reply) {
+          response = {
+            id: `msg_ai_${Date.now()}`,
+            sender: 'assistant',
+            content: data.reply,
+            timestamp: new Date().toISOString()
+          };
+        } else {
+          response = await ApiService.sendChatMessage(query, language);
+        }
+      } else {
+        response = await ApiService.sendChatMessage(query, language);
+      }
       setMessages(prev => [...prev, response]);
     } catch (err) {
       setMessages(prev => [
