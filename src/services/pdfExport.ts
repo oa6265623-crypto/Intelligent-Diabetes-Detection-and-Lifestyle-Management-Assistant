@@ -45,14 +45,18 @@ function buildGlucoseReportDoc(
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
-  const bmi = (user.weight / Math.pow(user.height / 100, 2)).toFixed(1);
-  doc.text(`Name: ${user.name}`, margin + 4, y + 13);
-  doc.text(`Email: ${user.email}`, margin + 4, y + 19);
+  const safeWeight = Number(user.weight) > 0 ? Number(user.weight) : 0;
+  const safeHeight = Number(user.height) > 0 ? Number(user.height) : 0;
+  const bmi = safeWeight > 0 && safeHeight > 0
+    ? (safeWeight / Math.pow(safeHeight / 100, 2)).toFixed(1)
+    : 'N/A';
+  doc.text(`Name: ${user.name || 'Patient'}`, margin + 4, y + 13);
+  doc.text(`Email: ${user.email || 'N/A'}`, margin + 4, y + 19);
 
-  doc.text(`Age: ${user.age} yrs`, margin + 70, y + 13);
-  doc.text(`Height: ${user.height} cm | Weight: ${user.weight} kg`, margin + 70, y + 19);
+  doc.text(`Age: ${user.age || 'N/A'} yrs`, margin + 70, y + 13);
+  doc.text(`Height: ${safeHeight || 'N/A'} cm | Weight: ${safeWeight || 'N/A'} kg`, margin + 70, y + 19);
 
-  doc.text(`BMI: ${bmi} kg/m²`, margin + 130, y + 13);
+  doc.text(`BMI: ${bmi === 'N/A' ? 'N/A' : `${bmi} kg/m²`}`, margin + 130, y + 13);
   doc.text(`Family History: ${user.familyHistory ? 'Positive' : 'None reported'}`, margin + 130, y + 19);
 
   y += 32;
@@ -169,7 +173,7 @@ function buildGlucoseReportDoc(
   );
   doc.text(`Confidential Medical Information • Patient ID: ${user.id} • Page ${doc.getNumberOfPages()}`, pageWidth - margin, footerY + 11, { align: 'right' });
 
-  const safeUserSlug = user.name.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Patient';
+  const safeUserSlug = String(user.name || 'Patient').replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'Patient';
   const filename = `Glucose_Report_${safeUserSlug}_${new Date().toISOString().slice(0, 10)}.pdf`;
   return { doc, filename };
 }

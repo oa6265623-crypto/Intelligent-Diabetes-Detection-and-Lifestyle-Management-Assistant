@@ -74,7 +74,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate }) => {
       await updateProfile({
         name: name.trim(),
         email: isFixedSystemAccount ? user.email : email.trim().toLowerCase(),
-        age: Number.isFinite(parsedAge) && parsedAge >= 0 ? Math.round(parsedAge) : user.age,
+        age: Number.isFinite(parsedAge) && parsedAge >= 0 ? parsedAge : user.age,
         height: Number.isFinite(parsedHeightVal) && parsedHeightVal >= 0 ? parsedHeightVal : user.height,
         weight: Number.isFinite(parsedWeightVal) && parsedWeightVal >= 0 ? parsedWeightVal : user.weight,
         familyHistory,
@@ -222,8 +222,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate }) => {
               </label>
               <input
                 type="number"
+                step="any"
                 min="0"
-                max="120"
                 value={age}
                 onChange={(e) => setAge(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
@@ -237,9 +237,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate }) => {
               </label>
               <input
                 type="number"
-                step="0.1"
+                step="any"
                 min="0"
-                max="260"
                 value={height}
                 onChange={(e) => setHeight(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
@@ -253,9 +252,8 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({ onNavigate }) => {
               </label>
               <input
                 type="number"
-                step="0.1"
+                step="any"
                 min="0"
-                max="350"
                 value={weight}
                 onChange={(e) => setWeight(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"

@@ -49,16 +49,6 @@ export const ReadingModal: React.FC<ReadingModalProps> = ({ isOpen, onClose, onS
       return;
     }
 
-    // Safety range validation
-    if (unit === 'mg/dL' && (val < 0 || val > 700)) {
-      setErrorMsg(isRtl ? 'قيمة سكر الدم يجب أن تكون بين 0 و 700 ملغ/دسل' : 'Glucose reading must be between 0 and 700 mg/dL');
-      return;
-    }
-    if (unit === 'mmol/L' && (val < 0 || val > 38.8)) {
-      setErrorMsg(isRtl ? 'قيمة سكر الدم يجب أن تكون بين 0 و 38.8 مليمول/لتر' : 'Glucose reading must be between 0 and 38.8 mmol/L');
-      return;
-    }
-
     setIsSubmitting(true);
     try {
       await addReading({
@@ -129,7 +119,7 @@ export const ReadingModal: React.FC<ReadingModalProps> = ({ isOpen, onClose, onS
                 <input
                   type="number"
                   min="0"
-                  step={unit === 'mmol/L' ? '0.1' : '1'}
+                  step="any"
                   value={glucoseValue}
                   onChange={(e) => setGlucoseValue(e.target.value)}
                   placeholder={unit === 'mg/dL' ? 'e.g. 110' : 'e.g. 6.1'}
@@ -208,8 +198,7 @@ export const ReadingModal: React.FC<ReadingModalProps> = ({ isOpen, onClose, onS
               <input
                 type="number"
                 min="0"
-                max="350"
-                step="0.1"
+                step="any"
                 placeholder={user?.weight !== undefined ? `${user.weight} kg` : 'kg'}
                 value={weight}
                 onChange={(e) => setWeight(e.target.value)}
@@ -226,8 +215,7 @@ export const ReadingModal: React.FC<ReadingModalProps> = ({ isOpen, onClose, onS
               <input
                 type="number"
                 min="0"
-                max="24"
-                step="0.5"
+                step="any"
                 placeholder="hrs"
                 value={sleepHours}
                 onChange={(e) => setSleepHours(e.target.value)}

@@ -75,38 +75,38 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
     const parsedBP = systolicBP.trim() !== '' ? parseFloat(systolicBP) : undefined;
     const parsedFG = fastingGlucose.trim() !== '' ? parseFloat(fastingGlucose) : undefined;
 
-    if (Number.isNaN(parsedAge) || parsedAge < 0 || parsedAge > 120) {
+    if (Number.isNaN(parsedAge) || parsedAge < 0) {
       setValidationWarning(
         isRtl
-          ? 'يرجى إدخال عمر صحيح بين 0 و 120 سنة.'
-          : 'Please enter a valid age between 0 and 120 years.'
+          ? 'يرجى إدخال عمر صحيح (0 أو أكبر).'
+          : 'Please enter a valid non-negative age.'
       );
       return;
     }
 
-    if (Number.isNaN(parsedBmi) || parsedBmi < 0 || parsedBmi > 70) {
+    if (Number.isNaN(parsedBmi) || parsedBmi < 0) {
       setValidationWarning(
         isRtl
-          ? 'يرجى إدخال قيمة مؤشر كتلة جسم صحيحة بين 0 و 70.'
-          : 'Please enter a valid BMI between 0 and 70.'
+          ? 'يرجى إدخال قيمة مؤشر كتلة جسم صحيحة (0 أو أكبر).'
+          : 'Please enter a valid non-negative BMI.'
       );
       return;
     }
 
-    if (parsedBP !== undefined && (Number.isNaN(parsedBP) || parsedBP < 0 || parsedBP > 260)) {
+    if (parsedBP !== undefined && (Number.isNaN(parsedBP) || parsedBP < 0)) {
       setValidationWarning(
         isRtl
-          ? 'يرجى إدخال قيمة صحيحة لضغط الدم الانقباضي (بين 0 و 260 mmHg).'
-          : 'Please enter a valid systolic blood pressure between 0 and 260 mmHg.'
+          ? 'يرجى إدخال قيمة صحيحة لضغط الدم الانقباضي (0 أو أكبر).'
+          : 'Please enter a valid non-negative systolic blood pressure.'
       );
       return;
     }
 
-    if (parsedFG !== undefined && (Number.isNaN(parsedFG) || parsedFG < 0 || parsedFG > 1200)) {
+    if (parsedFG !== undefined && (Number.isNaN(parsedFG) || parsedFG < 0)) {
       setValidationWarning(
         isRtl
-          ? 'قيمة السكر المدخلة غير صالحة. يرجى إدخال قيمة بين 0 و 1200 mg/dL.'
-          : 'Invalid glucose reading. Please enter a value between 0 and 1200 mg/dL.'
+          ? 'قيمة السكر المدخلة غير صالحة. يرجى إدخال رقم صحيح (0 أو أكبر).'
+          : 'Invalid glucose reading. Please enter a non-negative value.'
       );
       return;
     }
@@ -122,7 +122,7 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
     setIsEvaluating(true);
     try {
       await executeRiskAssessment({
-        age: Math.round(parsedAge),
+        age: parsedAge,
         bmi: parsedBmi,
         familyHistory,
         physicalActivity,
@@ -287,8 +287,8 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
               </label>
               <input
                 type="number"
+                step="any"
                 min="0"
-                max="120"
                 value={age}
                 onChange={(e) => setAge(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
@@ -302,9 +302,8 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
               </label>
               <input
                 type="number"
-                step="0.1"
+                step="any"
                 min="0"
-                max="70"
                 value={bmi}
                 onChange={(e) => setBmi(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs"
@@ -351,8 +350,8 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
               </label>
               <input
                 type="number"
+                step="any"
                 min="0"
-                max="260"
                 placeholder="e.g. 120"
                 value={systolicBP}
                 onChange={(e) => setSystolicBP(e.target.value)}
@@ -369,8 +368,8 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
               </label>
               <input
                 type="number"
+                step="any"
                 min="0"
-                max="1200"
                 placeholder="e.g. 95"
                 value={fastingGlucose}
                 onChange={(e) => setFastingGlucose(e.target.value)}
@@ -446,6 +445,33 @@ export const RiskAssessmentPage: React.FC<RiskAssessmentPageProps> = ({ onNaviga
                     </span>
                   </div>
                 </div>
+
+                {/* ADA Pre-Diabetes (Moderate Risk) Alert Banner */}
+                {(latestRisk.clinicalStatus === 'prediabetic' ||
+                  (latestRisk.featuresUsed.fastingGlucose !== undefined &&
+                    latestRisk.featuresUsed.fastingGlucose >= 100 &&
+                    latestRisk.featuresUsed.fastingGlucose < 126) ||
+                  (latestRisk.featuresUsed.hba1c !== undefined &&
+                    latestRisk.featuresUsed.hba1c >= 5.7 &&
+                    latestRisk.featuresUsed.hba1c < 6.5)) && (
+                  <div className="mb-5 p-4 bg-amber-50 border border-amber-300 text-amber-950 rounded-xl flex items-start gap-2.5 text-xs">
+                    <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-extrabold block text-sm text-amber-900">
+                        {isRtl
+                          ? 'تنبيه ما قبل السكري (Pre-diabetic — خطورة متوسطة)'
+                          : 'ADA Pre-Diabetes Alert (Moderate Risk)'}
+                      </span>
+                      <p className="text-amber-900/90 mt-0.5 leading-relaxed">
+                        {isRtl
+                          ? (latestRisk.clinicalAlertAr ||
+                              'القيم المدخلة تقع في نطاق ما قبل السكري وفقاً لمعايير ADA (سكر صائم 100–125 mg/dL أو تراكمي HbA1c بين 5.7% و 6.4%). يُنصح بتعديل نمط الحياة والمتابعة الدورية.')
+                          : (latestRisk.clinicalAlertEn ||
+                              'Lab markers fall in the ADA Pre-diabetic range (FPG 100–125 mg/dL or HbA1c 5.7%–6.4%). Early lifestyle intervention and routine follow-up are strongly advised.')}
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Critical Glucose Emergency Banner (Egypt 123) */}
                 {latestRisk.featuresUsed.fastingGlucose !== undefined &&

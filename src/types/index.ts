@@ -62,6 +62,9 @@ export interface RiskAssessment {
   predictionMode: 'trained_model' | 'demonstration';
   probability: number; // 0 to 1
   riskCategory: 'low' | 'moderate' | 'high';
+  clinicalStatus?: 'normal' | 'prediabetic' | 'diabetic';
+  clinicalAlertAr?: string;
+  clinicalAlertEn?: string;
   assessmentTimestamp: string;
   featuresUsed: {
     age: number;
@@ -70,6 +73,7 @@ export interface RiskAssessment {
     physicalActivity: string;
     systolicBP?: number;
     fastingGlucose?: number;
+    hba1c?: number;
   };
   factorsExplanation: string[];
   recommendations: string[];

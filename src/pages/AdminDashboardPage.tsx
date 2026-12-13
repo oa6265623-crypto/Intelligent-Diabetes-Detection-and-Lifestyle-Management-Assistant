@@ -32,6 +32,7 @@ import {
   Pencil,
   Check,
   X,
+  Lock,
   User as UserIcon
 } from 'lucide-react';
 
@@ -155,6 +156,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       return;
     }
     const targetEmail = targetUser.email.trim().toLowerCase();
+    if (targetEmail === PRIMARY_ADMIN_EMAIL && targetUser.role === 'admin') {
+      setUserActionFeedback({
+        success: false,
+        message: isRtl
+          ? 'حساب الأدمن الرئيسي ثابت ومحمي ولا يمكن تنزيله إلى مستخدم عادي.'
+          : 'The primary admin account is permanently locked and cannot be demoted.'
+      });
+      return;
+    }
     const isCurrentSelf =
       targetEmail === user?.email?.trim().toLowerCase() || targetUser.id === user?.id;
 
@@ -568,7 +578,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 ) : (
                   filteredUsers.map((u) => {
                     const emailLower = u.email.trim().toLowerCase();
-                    const isPrimary = emailLower === PRIMARY_ADMIN_EMAIL || emailLower === 'oa6265623@gmail.com';
+                    const isLockedPrimaryAdmin = emailLower === PRIMARY_ADMIN_EMAIL;
+                    const isPrimary = isLockedPrimaryAdmin;
                     const isCurrentSelf = emailLower === user?.email?.trim().toLowerCase();
                     const isFixedTest = emailLower === 'test@omar.com';
                     const isUpdatingThis = updatingRoleEmail === emailLower;
@@ -693,31 +704,43 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           </span>
                         </td>
                         <td className="px-4 py-3 text-center">
-                          <button
-                            type="button"
-                            disabled={isUpdatingThis}
-                            onClick={() => handleToggleUserRole(u)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition disabled:opacity-50 ${
-                              u.role === 'admin'
-                                ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200'
-                                : 'bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200'
-                            }`}
-                          >
-                            {u.role === 'admin' ? (
-                              <>
-                                <ShieldOff className="w-3.5 h-3.5" />
-                                <span>{isUpdatingThis ? '...' : (isRtl ? 'تنزيل لمستخدم' : 'Demote to User')}</span>
-                              </>
-                            ) : (
-                              <>
-                                <ShieldCheck className="w-3.5 h-3.5" />
-                                <span>{isUpdatingThis ? '...' : (isRtl ? 'ترقية لأدمن' : 'Promote to Admin')}</span>
-                              </>
-                            )}
-                          </button>
+                          {isLockedPrimaryAdmin ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200 select-none">
+                              <Lock className="w-3.5 h-3.5 text-teal-600" />
+                              <span>{isRtl ? 'أدمن ثابت (محمي)' : 'Fixed Admin'}</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isUpdatingThis}
+                              onClick={() => handleToggleUserRole(u)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition disabled:opacity-50 ${
+                                u.role === 'admin'
+                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200'
+                                  : 'bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200'
+                              }`}
+                            >
+                              {u.role === 'admin' ? (
+                                <>
+                                  <ShieldOff className="w-3.5 h-3.5" />
+                                  <span>{isUpdatingThis ? '...' : (isRtl ? 'تنزيل لمستخدم' : 'Demote to User')}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <ShieldCheck className="w-3.5 h-3.5" />
+                                  <span>{isUpdatingThis ? '...' : (isRtl ? 'ترقية لأدمن' : 'Promote to Admin')}</span>
+                                </>
+                              )}
+                            </button>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-center">
-                          {confirmDeleteUserId === u.id ? (
+                          {isLockedPrimaryAdmin ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-slate-400 text-[11px] font-semibold select-none">
+                              <Lock className="w-3.5 h-3.5" />
+                              <span>{isRtl ? 'محمي' : 'Protected'}</span>
+                            </span>
+                          ) : confirmDeleteUserId === u.id ? (
                             <div className="inline-flex items-center gap-1.5">
                               <button
                                 disabled={isDeletingThis}
@@ -969,7 +992,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     type="email"
                     value={testEmailRecipient}
                     onChange={(e) => setTestEmailRecipient(e.target.value)}
-                    placeholder={smtpStatus.sender || 'name@example.com'}
+                    placeholder="anyone@example.com"
                     className="flex-1 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono"
                     dir="ltr"
                   />

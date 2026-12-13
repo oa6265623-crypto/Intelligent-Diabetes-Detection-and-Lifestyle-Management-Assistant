@@ -124,13 +124,12 @@ export const HealthDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (
       user &&
       typeof data.weight === 'number' &&
-      !Number.isNaN(data.weight) &&
+      Number.isFinite(data.weight) &&
       data.weight >= 0 &&
-      data.weight <= 350 &&
-      Math.abs(data.weight - (user.weight ?? 0)) >= 0.1
+      Math.abs(data.weight - (user.weight ?? 0)) > 0
     ) {
       try {
-        await updateProfile({ weight: Number(data.weight.toFixed(1)) });
+        await updateProfile({ weight: data.weight });
       } catch {
         // Non-blocking profile sync
       }
@@ -144,13 +143,12 @@ export const HealthDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (
       user &&
       typeof updates.weight === 'number' &&
-      !Number.isNaN(updates.weight) &&
+      Number.isFinite(updates.weight) &&
       updates.weight >= 0 &&
-      updates.weight <= 350 &&
-      Math.abs(updates.weight - (user.weight ?? 0)) >= 0.1
+      Math.abs(updates.weight - (user.weight ?? 0)) > 0
     ) {
       try {
-        await updateProfile({ weight: Number(updates.weight.toFixed(1)) });
+        await updateProfile({ weight: updates.weight });
       } catch {
         // Non-blocking profile sync
       }
@@ -171,8 +169,8 @@ export const HealthDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     // Automatically sync any changed static health attributes back to the user's Profile page
     if (user) {
       const profileUpdates: Partial<typeof user> = {};
-      if (typeof input.age === 'number' && input.age >= 0 && input.age <= 120 && input.age !== user.age) {
-        profileUpdates.age = Math.round(input.age);
+      if (typeof input.age === 'number' && Number.isFinite(input.age) && input.age >= 0 && input.age !== user.age) {
+        profileUpdates.age = input.age;
       }
       if (typeof input.familyHistory === 'boolean' && input.familyHistory !== user.familyHistory) {
         profileUpdates.familyHistory = input.familyHistory;
@@ -180,12 +178,12 @@ export const HealthDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (input.physicalActivity && input.physicalActivity !== user.physicalActivity) {
         profileUpdates.physicalActivity = input.physicalActivity;
       }
-      if (typeof input.bmi === 'number' && input.bmi >= 0 && input.bmi <= 70) {
+      if (typeof input.bmi === 'number' && Number.isFinite(input.bmi) && input.bmi >= 0) {
         const currentHeightCm = user.height && user.height > 0 ? user.height : 170;
         const currentBmi = user.weight > 0 ? user.weight / Math.pow(currentHeightCm / 100, 2) : 0;
         if (Math.abs(input.bmi - currentBmi) >= 0.2) {
           const derivedWeight = Number((input.bmi * Math.pow(currentHeightCm / 100, 2)).toFixed(1));
-          if (derivedWeight >= 0 && derivedWeight <= 350) {
+          if (Number.isFinite(derivedWeight) && derivedWeight >= 0) {
             profileUpdates.weight = derivedWeight;
           }
         }

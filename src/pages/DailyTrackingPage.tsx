@@ -72,15 +72,6 @@ export const DailyTrackingPage: React.FC<DailyTrackingPageProps> = ({ onNavigate
       return;
     }
 
-    if (unit === 'mg/dL' && (val < 0 || val > 700)) {
-      setErrorMsg(isRtl ? 'قيمة سكر الدم يجب أن تكون بين 0 و 700 ملغ/دسل' : 'Reading must be between 0 and 700 mg/dL');
-      return;
-    }
-    if (unit === 'mmol/L' && (val < 0 || val > 38.8)) {
-      setErrorMsg(isRtl ? 'قيمة سكر الدم يجب أن تكون بين 0 و 38.8 مليمول/لتر' : 'Reading must be between 0 and 38.8 mmol/L');
-      return;
-    }
-
     setIsSubmitting(true);
     try {
       const created = await addReading({
@@ -197,7 +188,7 @@ export const DailyTrackingPage: React.FC<DailyTrackingPageProps> = ({ onNavigate
                 <input
                   type="number"
                   min="0"
-                  step={unit === 'mmol/L' ? '0.1' : '1'}
+                  step="any"
                   value={glucoseVal}
                   onChange={(e) => setGlucoseVal(e.target.value)}
                   placeholder={unit === 'mg/dL' ? '105' : '5.8'}
@@ -275,8 +266,7 @@ export const DailyTrackingPage: React.FC<DailyTrackingPageProps> = ({ onNavigate
                 <input
                   type="number"
                   min="0"
-                  max="350"
-                  step="0.1"
+                  step="any"
                   placeholder={user?.weight !== undefined ? `${user.weight} kg` : 'kg'}
                   value={weight}
                   onChange={(e) => setWeight(e.target.value)}
@@ -293,8 +283,7 @@ export const DailyTrackingPage: React.FC<DailyTrackingPageProps> = ({ onNavigate
                 <input
                   type="number"
                   min="0"
-                  max="24"
-                  step="0.5"
+                  step="any"
                   placeholder="hours"
                   value={sleepHours}
                   onChange={(e) => setSleepHours(e.target.value)}

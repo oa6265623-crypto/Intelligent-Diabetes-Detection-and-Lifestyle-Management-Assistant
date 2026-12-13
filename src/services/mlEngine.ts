@@ -1,6 +1,5 @@
 import { RiskAssessment } from '../types';
 import { FirebaseService } from './firebaseService';
-import { apiUrl } from './apiBase';
 
 export interface MLPredictionInput {
   age: number;
@@ -92,7 +91,7 @@ export interface ModelSchemaResponse {
  */
 export async function fetchActiveModelInfo(): Promise<LiveModelInfo> {
   try {
-    const res = await fetch(apiUrl('/api/ml/model'));
+    const res = await fetch('/api/ml/model');
     if (!res.ok) throw new Error('Failed to load model status');
     const data = await res.json();
     return {
@@ -110,7 +109,7 @@ export async function fetchActiveModelInfo(): Promise<LiveModelInfo> {
  */
 export async function fetchModelSchema(): Promise<ModelSchemaResponse | null> {
   try {
-    const res = await fetch(apiUrl('/api/ml/schema'));
+    const res = await fetch('/api/ml/schema');
     if (!res.ok) return null;
     const data = await res.json();
     return data.schema || null;
@@ -148,7 +147,7 @@ export async function trainModelWithDataset(payload: {
     }
   }
 
-  const res = await fetch(apiUrl('/api/ml/train'), {
+  const res = await fetch('/api/ml/train', {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -180,7 +179,7 @@ export async function resetTrainedModel(
       headers['Authorization'] = `Bearer ${idToken}`;
     }
   }
-  const res = await fetch(apiUrl('/api/ml/model'), { method: 'DELETE', headers });
+  const res = await fetch('/api/ml/model', { method: 'DELETE', headers });
   return await res.json();
 }
 
@@ -188,8 +187,22 @@ function buildExplanationsAndRecommendations(
   input: MLPredictionInput,
   riskCategory: 'low' | 'moderate' | 'high'
 ) {
-  const { age, bmi, familyHistory, physicalActivity, systolicBP, fastingGlucose } = input;
+  const { age, bmi, familyHistory, physicalActivity, systolicBP, fastingGlucose, hba1c } = input;
   const factorsExplanation: string[] = [];
+
+  if (hba1c !== undefined && hba1c >= 6.5) {
+    factorsExplanation.push(
+      `⚠️ السكر التراكمي (HbA1c = ${hba1c}%) يقع ضمن نطاق السكري وفقاً لمعايير ADA (≥ 6.5%): يستدعي مراجعة الطبيب لتأكيد التشخيص وخطة العلاج.`
+    );
+  } else if (hba1c !== undefined && hba1c >= 5.7) {
+    factorsExplanation.push(
+      `⚠️ تنبيه ما قبل السكري (Pre-diabetic): السكر التراكمي (HbA1c = ${hba1c}%) يقع في نطاق ما قبل السكري (5.7% – 6.4% وفقاً لـ ADA) ويُصنَّف كخطورة متوسطة تتطلب تدخلاً مبكراً.`
+    );
+  } else if (hba1c !== undefined && hba1c > 0) {
+    factorsExplanation.push(
+      `مستوى السكر التراكمي طبيعي (HbA1c = ${hba1c}% — أقل من 5.7%).`
+    );
+  }
 
   if (fastingGlucose && fastingGlucose >= 250) {
     factorsExplanation.push(
@@ -201,7 +214,7 @@ function buildExplanationsAndRecommendations(
     );
   } else if (fastingGlucose && fastingGlucose >= 100) {
     factorsExplanation.push(
-      `سكر صائم في نطاق ما قبل السكري (${fastingGlucose} mg/dL — بين 100 و 125): يشير إلى بداية مقاومة الإنسولين.`
+      `⚠️ تنبيه ما قبل السكري (Pre-diabetic): سكر الصيام (${fastingGlucose} mg/dL — بين 100 و 125) يقع في نطاق ما قبل السكري وفقاً لـ ADA ويُصنَّف كخطورة متوسطة.`
     );
   } else if (fastingGlucose && fastingGlucose < 70) {
     factorsExplanation.push(
@@ -271,7 +284,7 @@ export async function predictRiskWithLiveModel(
   userId: string
 ): Promise<RiskAssessment> {
   try {
-    const res = await fetch(apiUrl('/api/ml/predict'), {
+    const res = await fetch('/api/ml/predict', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input)
@@ -279,7 +292,14 @@ export async function predictRiskWithLiveModel(
     if (res.ok) {
       const data = await res.json();
       if (data.success && data.trained && data.prediction) {
-        const { probability, riskCategory, modelVersion } = data.prediction;
+        const {
+          probability,
+          riskCategory,
+          clinicalStatus,
+          clinicalAlertAr,
+          clinicalAlertEn,
+          modelVersion
+        } = data.prediction;
         const { factorsExplanation, recommendations } = buildExplanationsAndRecommendations(input, riskCategory);
         return {
           id: `risk_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -288,6 +308,9 @@ export async function predictRiskWithLiveModel(
           predictionMode: 'trained_model',
           probability,
           riskCategory,
+          clinicalStatus,
+          clinicalAlertAr,
+          clinicalAlertEn,
           assessmentTimestamp: new Date().toISOString(),
           featuresUsed: {
             age: input.age,
@@ -295,7 +318,8 @@ export async function predictRiskWithLiveModel(
             familyHistory: input.familyHistory,
             physicalActivity: input.physicalActivity,
             systolicBP: input.systolicBP,
-            fastingGlucose: input.fastingGlucose
+            fastingGlucose: input.fastingGlucose,
+            hba1c: input.hba1c
           },
           factorsExplanation,
           recommendations,
@@ -318,7 +342,7 @@ export function calculateMLRiskScore(
   userId: string,
   isTrainedModel: boolean = false
 ): RiskAssessment {
-  const { age, bmi, familyHistory, physicalActivity, systolicBP, fastingGlucose } = input;
+  const { age, bmi, familyHistory, physicalActivity, systolicBP, fastingGlucose, hba1c } = input;
 
   let logOdds = -2.40;
 
@@ -368,28 +392,52 @@ export function calculateMLRiskScore(
 
   let prob = 1 / (1 + Math.exp(-logOdds));
 
-  // Enforce strict ADA clinical floors
+  const isDiabeticByLab = (fastingGlucose !== undefined && fastingGlucose >= 126) || (hba1c !== undefined && hba1c >= 6.5);
+  const isPrediabeticByLab =
+    !isDiabeticByLab &&
+    ((fastingGlucose !== undefined && fastingGlucose >= 100 && fastingGlucose < 126) ||
+      (hba1c !== undefined && hba1c >= 5.7 && hba1c < 6.5));
+
+  // Enforce strict ADA clinical floors (Diabetic & Pre-diabetic ranges)
   if (fastingGlucose && fastingGlucose >= 350) prob = Math.max(prob, 0.98);
   else if (fastingGlucose && fastingGlucose >= 250) prob = Math.max(prob, 0.94);
   else if (fastingGlucose && fastingGlucose >= 200) prob = Math.max(prob, 0.86);
   else if (fastingGlucose && fastingGlucose >= 126) prob = Math.max(prob, 0.68 + ((fastingGlucose - 126) / 74) * 0.18);
   else if (fastingGlucose && fastingGlucose >= 100) prob = Math.max(prob, 0.36 + ((fastingGlucose - 100) / 26) * 0.22);
 
+  if (hba1c !== undefined && hba1c >= 6.5) {
+    prob = Math.max(prob, 0.78 + Math.min(0.18, (hba1c - 6.5) * 0.06));
+  } else if (hba1c !== undefined && hba1c >= 5.7) {
+    prob = Math.max(prob, 0.38 + ((hba1c - 5.7) / 0.8) * 0.20);
+  }
+
   const probability = Math.min(0.98, Math.max(0.03, Math.round(prob * 100) / 100));
 
   let riskCategory: 'low' | 'moderate' | 'high' = 'low';
   if (probability >= 0.60) riskCategory = 'high';
-  else if (probability >= 0.30) riskCategory = 'moderate';
+  else if (probability >= 0.30 || isPrediabeticByLab) riskCategory = 'moderate';
+
+  const clinicalStatus: 'normal' | 'prediabetic' | 'diabetic' =
+    isDiabeticByLab || riskCategory === 'high' ? 'diabetic' : isPrediabeticByLab ? 'prediabetic' : 'normal';
+  const clinicalAlertAr = isPrediabeticByLab
+    ? 'تنبيه ما قبل السكري (Pre-diabetic — خطورة متوسطة): القيم المدخلة تقع في نطاق ما قبل السكري وفقاً لمعايير جمعية السكري الأمريكية (ADA: سكر صائم 100–125 mg/dL أو تراكمي HbA1c بين 5.7% و 6.4%).'
+    : undefined;
+  const clinicalAlertEn = isPrediabeticByLab
+    ? 'ADA Pre-Diabetes Alert (Moderate Risk): Values fall in the Pre-diabetic range (FPG 100–125 mg/dL or HbA1c 5.7%–6.4%).'
+    : undefined;
 
   const { factorsExplanation, recommendations } = buildExplanationsAndRecommendations(input, riskCategory);
 
   return {
     id: `risk_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
     userId,
-    modelVersion: isTrainedModel ? 'Trained Random Forest Model' : 'ADA-Calibrated Clinical Estimator',
+    modelVersion: isTrainedModel ? 'Trained GBDT Model' : 'ADA-Calibrated Clinical Estimator',
     predictionMode: isTrainedModel ? 'trained_model' : 'demonstration',
     probability,
     riskCategory,
+    clinicalStatus,
+    clinicalAlertAr,
+    clinicalAlertEn,
     assessmentTimestamp: new Date().toISOString(),
     featuresUsed: {
       age,
@@ -397,7 +445,8 @@ export function calculateMLRiskScore(
       familyHistory,
       physicalActivity,
       systolicBP,
-      fastingGlucose
+      fastingGlucose,
+      hba1c
     },
     factorsExplanation,
     recommendations,

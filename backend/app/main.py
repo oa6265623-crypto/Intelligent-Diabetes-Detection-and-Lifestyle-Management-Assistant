@@ -16,11 +16,10 @@ app = FastAPI(
     openapi_url="/openapi.json"
 )
 
-# CORS middleware for React Vite Frontend and Hugging Face Spaces (*.hf.space)
+# CORS middleware for React Vite Frontend
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_origin_regex=r"^https://[a-zA-Z0-9-]+\.hf\.space$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

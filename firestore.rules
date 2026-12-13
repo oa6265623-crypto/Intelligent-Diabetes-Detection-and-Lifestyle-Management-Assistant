@@ -32,20 +32,14 @@ service cloud.firestore {
       return exists(/databases/$(database)/documents/deletedUsers/$(request.auth.uid));
     }
 
-    function isDefaultBootstrapAdmin() {
-      return (
-        (request.auth.token.email == 'oa6265623@gmail.com' && request.auth.token.email_verified == true) ||
-        request.auth.uid == 'Iilw69fCX9QEJxJc3wXf5vKUmBj2'
-      ) && (
-        !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
-      );
+    function isFixedPrimaryAdmin() {
+      return isSignedIn() && request.auth.uid == 'Iilw69fCX9QEJxJc3wXf5vKUmBj2';
     }
 
     function isAdmin() {
-      return isSignedIn() && !isDeletedSelf() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        isDefaultBootstrapAdmin()
+      return isFixedPrimaryAdmin() || (
+        isSignedIn() && !isDeletedSelf() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
@@ -65,14 +59,14 @@ service cloud.firestore {
       return data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
              data.email is string && data.email.size() <= 150 &&
              data.role in ['user', 'admin'] &&
-             data.age is number && data.age >= 0 && data.age <= 120 &&
-             data.height is number && data.height >= 0 && data.height <= 260 &&
-             data.weight is number && data.weight >= 0 && data.weight <= 350 &&
+             data.age is number && data.age >= 0 &&
+             data.height is number && data.height >= 0 &&
+             data.weight is number && data.weight >= 0 &&
              data.preferredLanguage in ['en', 'ar'];
     }
 
     function isValidReading(data) {
-      return data.glucoseValue is number && data.glucoseValue >= 0 && data.glucoseValue <= 700 &&
+      return data.glucoseValue is number && data.glucoseValue >= 0 &&
              data.displayUnit in ['mg/dL', 'mmol/L'] &&
              data.measurementTiming in ['fasting', 'before_meal', 'after_meal', 'bedtime', 'random'] &&
              data.userId == request.auth.uid;
@@ -94,14 +88,14 @@ service cloud.firestore {
       allow get: if isOwner(adminId) || isAdmin();
       allow list: if isAdmin();
       allow create, update: if isAdmin() && isValidId(adminId) && isValidAdminDoc(incoming());
-      allow delete: if isAdmin() && isValidId(adminId);
+      allow delete: if isAdmin() && isValidId(adminId) && adminId != 'Iilw69fCX9QEJxJc3wXf5vKUmBj2';
     }
 
     // Deleted users tombstones (prevents deleted accounts from re-entering Firestore)
     match /deletedUsers/{userId} {
       allow get: if isOwner(userId) || isAdmin();
       allow list: if isAdmin();
-      allow create, update: if isAdmin() && isValidId(userId) && isValidDeletedUser(incoming());
+      allow create, update: if isAdmin() && isValidId(userId) && userId != 'Iilw69fCX9QEJxJc3wXf5vKUmBj2' && isValidDeletedUser(incoming());
       allow delete: if isAdmin() && isValidId(userId);
     }
 
@@ -113,8 +107,10 @@ service cloud.firestore {
                     (incoming().role == 'user' || isAdmin()) && isValidId(userId) &&
                     !exists(/databases/$(database)/documents/deletedUsers/$(userId));
       allow update: if (isOwner(userId) || isAdmin()) && isValidUser(incoming()) &&
-                    (incoming().role == existing().role || isAdmin()) && isValidId(userId);
-      allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+                    (incoming().role == existing().role || isAdmin()) &&
+                    (userId != 'Iilw69fCX9QEJxJc3wXf5vKUmBj2' || incoming().role == 'admin') &&
+                    isValidId(userId);
+      allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId) && userId != 'Iilw69fCX9QEJxJc3wXf5vKUmBj2';
 
       // Nested Readings subcollection
       match /readings/{readingId} {

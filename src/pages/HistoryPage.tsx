@@ -26,7 +26,7 @@ import { EmailService } from '../services/emailService';
 
 export const HistoryPage: React.FC = () => {
   const { t, language, isRtl } = useLanguage();
-  const { user } = useAuth();
+  const { user, adminToken } = useAuth();
   const { readings, deleteReading, preferredUnit } = useHealthData();
 
   // Search, filter, sort state
@@ -42,9 +42,9 @@ export const HistoryPage: React.FC = () => {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState<boolean>(false);
 
-  // Email report state (strictly bound to current user)
+  // Email report state (supports sending from any logged-in user to any recipient email(s))
   const [showEmailModal, setShowEmailModal] = useState<boolean>(false);
-  const [emailRecipient, setEmailRecipient] = useState<string>(user?.email || '');
+  const [emailRecipient, setEmailRecipient] = useState<string>('');
   const [emailNotes, setEmailNotes] = useState<string>('');
   const [attachGeneratedPdf, setAttachGeneratedPdf] = useState<boolean>(true);
   const [uploadedAttachment, setUploadedAttachment] = useState<{
@@ -57,16 +57,17 @@ export const HistoryPage: React.FC = () => {
   const [emailResult, setEmailResult] = useState<{ success: boolean; message: string } | null>(null);
 
   useEffect(() => {
-    setEmailRecipient(user?.email || '');
-  }, [user?.email]);
+    setEmailRecipient('');
+    setEmailResult(null);
+  }, [user?.id]);
 
   const handleReportFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 4 * 1024 * 1024) {
+    if (file.size > 7 * 1024 * 1024) {
       setEmailResult({
         success: false,
-        message: isRtl ? 'حجم الملف يتجاوز 4 ميجابايت. يرجى اختيار ملف أصغر.' : 'File size exceeds 4 MB limit.'
+        message: isRtl ? 'حجم الملف يتجاوز 7 ميجابايت. يرجى اختيار ملف أصغر.' : 'File size exceeds 7 MB limit.'
       });
       e.target.value = '';
       return;
@@ -549,23 +550,50 @@ export const HistoryPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Recipient Input */}
+              {/* Recipient Input (supports any recipient or multiple comma-separated emails) */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700">
-                  {isRtl ? 'البريد الإلكتروني للمستلم:' : 'Recipient Email Address:'}
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-bold text-slate-700">
+                    {isRtl ? 'البريد الإلكتروني للمستلم (أي إيميل أو عدة إيميلات):' : 'Recipient Email(s):'}
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {user?.email && (
+                      <button
+                        type="button"
+                        onClick={() => setEmailRecipient(user.email)}
+                        className="px-2 py-0.5 text-[11px] font-bold bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 rounded-lg transition"
+                      >
+                        {isRtl ? 'إرسال لبريدي' : 'Use my email'}
+                      </button>
+                    )}
+                    {emailRecipient && (
+                      <button
+                        type="button"
+                        onClick={() => setEmailRecipient('')}
+                        className="px-2 py-0.5 text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 rounded-lg transition"
+                      >
+                        {isRtl ? 'مستلم آخر' : 'Clear'}
+                      </button>
+                    )}
+                  </div>
+                </div>
                 <div className="relative">
-                  <Mail className={`w-4 h-4 text-slate-400 absolute top-3 ${isRtl ? 'right-3' : 'left-3'}`} />
+                  <Mail className="w-4 h-4 text-slate-400 absolute top-3 left-3" />
                   <input
-                    type="email"
+                    type="text"
+                    inputMode="email"
+                    dir="ltr"
                     value={emailRecipient}
                     onChange={(e) => setEmailRecipient(e.target.value)}
-                    placeholder="doctor@clinic.com"
-                    className={`w-full py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-500 font-mono ${
-                      isRtl ? 'pr-9 pl-3' : 'pl-9 pr-3'
-                    }`}
+                    placeholder="doctor@clinic.com, friend@gmail.com"
+                    className="w-full py-2.5 pl-9 pr-3 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-sky-500 font-mono text-left"
                   />
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  {isRtl
+                    ? `يمكنك كتابة أي بريد إلكتروني (أو أكثر من بريد مفصول بفاصلة) — يتم الإرسال باسم حسابك (${user?.email || 'الحالي'}).`
+                    : `Enter any recipient email (or comma-separated emails) — sent on behalf of your account (${user?.email || 'current'}).`}
+                </p>
               </div>
 
               {/* PDF Auto-Attachment & Custom Report Upload */}
@@ -589,10 +617,10 @@ export const HistoryPage: React.FC = () => {
                 <div className="pt-1 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
                   <label className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 rounded-xl text-[11px] font-bold cursor-pointer transition">
                     <Upload className="w-3.5 h-3.5" />
-                    <span>{isRtl ? 'رفع ملف تقرير إضافي (PDF / CSV / صورة)' : 'Upload extra report file (PDF/CSV/Image)'}</span>
+                    <span>{isRtl ? 'رفع ملف تقرير إضافي (PDF / Word / Excel / صورة)' : 'Upload extra file (PDF / Word / Excel / Image)'}</span>
                     <input
                       type="file"
-                      accept=".pdf,.csv,.txt,.png,.jpg,.jpeg"
+                      accept=".pdf,.csv,.txt,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx"
                       onChange={handleReportFileSelect}
                       className="hidden"
                     />
@@ -682,25 +710,30 @@ export const HistoryPage: React.FC = () => {
                       category: r.interpretation.category
                     }));
 
-                    const res = await EmailService.sendReport({
-                      to: emailRecipient,
-                      userName: user?.name || (isRtl ? 'المريض' : 'Patient'),
-                      avgGlucose: preferredUnit === 'mmol/L'
-                        ? `${convertGlucose(avgMgDl, 'mg/dL', 'mmol/L')} mmol/L`
-                        : `${avgMgDl} mg/dL`,
-                      totalLogs: filteredReadings.length,
-                      inRangePercent,
-                      notes: emailNotes.trim() || undefined,
-                      recentReadings,
-                      attachments: attachments.length > 0 ? attachments : undefined
-                    });
+                    const res = await EmailService.sendReport(
+                      {
+                        to: emailRecipient.trim(),
+                        userName: user?.name || (isRtl ? 'المريض' : 'Patient'),
+                        senderEmail: user?.email,
+                        avgGlucose: preferredUnit === 'mmol/L'
+                          ? `${convertGlucose(avgMgDl, 'mg/dL', 'mmol/L')} mmol/L`
+                          : `${avgMgDl} mg/dL`,
+                        totalLogs: filteredReadings.length,
+                        inRangePercent,
+                        notes: emailNotes.trim() || undefined,
+                        recentReadings,
+                        attachments: attachments.length > 0 ? attachments : undefined
+                      },
+                      adminToken
+                    );
 
                     if (res.success) {
+                      const deliveredTo = res.recipient || emailRecipient.trim();
                       setEmailResult({
                         success: true,
                         message: isRtl
-                          ? `تم إرسال التقرير الطبي${res.attachmentsCount ? ` (مع ${res.attachmentsCount} مرفق)` : ''} بنجاح إلى ${emailRecipient}!`
-                          : `Clinical report${res.attachmentsCount ? ` (with ${res.attachmentsCount} attachment)` : ''} sent successfully to ${emailRecipient}!`
+                          ? `تم إرسال التقرير الطبي${res.attachmentsCount ? ` (مع ${res.attachmentsCount} مرفق)` : ''} بنجاح إلى ${deliveredTo}!`
+                          : `Clinical report${res.attachmentsCount ? ` (with ${res.attachmentsCount} attachment)` : ''} sent successfully to ${deliveredTo}!`
                       });
                     } else {
                       setEmailResult({

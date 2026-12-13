@@ -1,5 +1,4 @@
 import { FirebaseService } from './firebaseService';
-import { apiUrl } from './apiBase';
 
 async function parseJsonSafe(res: Response) {
   try {
@@ -15,12 +14,11 @@ export class EmailService {
    */
   static async checkStatus(): Promise<{
     configured: boolean;
-    provider?: 'webhook' | 'firebase' | 'supabase' | 'resend' | 'smtp' | 'none';
+    provider?: 'firebase' | 'supabase' | 'resend' | 'smtp' | 'none';
     service?: string;
     sender?: string | null;
     host?: string;
     port?: number;
-    webhookConfigured?: boolean;
     firebaseEmailEnabled?: boolean;
     supabaseConfigured?: boolean;
     resendConfigured?: boolean;
@@ -34,7 +32,7 @@ export class EmailService {
     error?: string;
   }> {
     try {
-      const res = await fetch(apiUrl('/api/email/status'));
+      const res = await fetch('/api/email/status');
       return await parseJsonSafe(res);
     } catch (err: any) {
       return { configured: false, error: err.message };
@@ -46,7 +44,7 @@ export class EmailService {
    */
   static async checkActivationStatus(email: string): Promise<{ activated: boolean }> {
     try {
-      const res = await fetch(apiUrl(`/api/email/activation-status?email=${encodeURIComponent(email.trim().toLowerCase())}`));
+      const res = await fetch(`/api/email/activation-status?email=${encodeURIComponent(email.trim().toLowerCase())}`);
       const data = await parseJsonSafe(res);
       return { activated: Boolean(data?.activated) };
     } catch {
@@ -59,7 +57,7 @@ export class EmailService {
    */
   static async confirmSupabaseRedirect(accessToken: string, email?: string): Promise<{ success: boolean; email?: string }> {
     try {
-      const res = await fetch(apiUrl('/api/email/confirm-supabase'), {
+      const res = await fetch('/api/email/confirm-supabase', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ accessToken, email }),
@@ -87,7 +85,7 @@ export class EmailService {
           headers['Authorization'] = `Bearer ${idToken}`;
         }
       }
-      const res = await fetch(apiUrl('/api/email/test'), {
+      const res = await fetch('/api/email/test', {
         method: 'POST',
         headers,
         body: JSON.stringify({ to: toEmail }),
@@ -101,29 +99,57 @@ export class EmailService {
   /**
    * Send medical glucose monitoring summary report (with optional PDF + uploaded attachments)
    */
-  static async sendReport(payload: {
-    to: string;
-    userName: string;
-    avgGlucose: string;
-    totalLogs: number;
-    inRangePercent: number;
-    notes?: string;
-    recentReadings?: Array<{
-      recordedAt: string;
-      glucoseDisplay: string;
-      timing: string;
-      category: string;
-    }>;
-    attachments?: Array<{
-      filename: string;
-      contentBase64: string;
-      contentType?: string;
-    }>;
-  }): Promise<{ success: boolean; provider?: string; attachmentsCount?: number; code?: string; error?: string }> {
+  static async sendReport(
+    payload: {
+      to: string;
+      userName: string;
+      senderEmail?: string;
+      avgGlucose: string;
+      totalLogs: number;
+      inRangePercent: number;
+      notes?: string;
+      recentReadings?: Array<{
+        recordedAt: string;
+        glucoseDisplay: string;
+        timing: string;
+        category: string;
+      }>;
+      attachments?: Array<{
+        filename: string;
+        contentBase64: string;
+        contentType?: string;
+      }>;
+    },
+    adminToken?: string | null
+  ): Promise<{
+    success: boolean;
+    provider?: string;
+    recipient?: string;
+    recipients?: string[];
+    accepted?: string[];
+    rejected?: string[];
+    messageId?: string;
+    attachmentsCount?: number;
+    code?: string;
+    error?: string;
+  }> {
     try {
-      const res = await fetch(apiUrl('/api/email/send-report'), {
+      const authHeaders: Record<string, string> = {};
+      const fbIdToken = await FirebaseService.getCurrentIdToken().catch(() => null);
+      if (fbIdToken) {
+        authHeaders['Authorization'] = `Bearer ${fbIdToken}`;
+      } else if (adminToken) {
+        authHeaders['Authorization'] = `Bearer ${adminToken}`;
+      } else {
+        const { ApiService } = await import('./api');
+        Object.assign(authHeaders, await ApiService.getAuthHeaders(adminToken));
+      }
+      const res = await fetch('/api/email/send-report', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders
+        },
         body: JSON.stringify(payload),
       });
       return await parseJsonSafe(res);
@@ -143,7 +169,7 @@ export class EmailService {
     resend?: boolean
   ): Promise<{ success: boolean; provider?: string; autoConfirmed?: boolean; code?: string; error?: string }> {
     try {
-      const res = await fetch(apiUrl('/api/email/send-verification'), {
+      const res = await fetch('/api/email/send-verification', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -169,7 +195,7 @@ export class EmailService {
     code?: string
   ): Promise<{ success: boolean; provider?: string; code?: string; error?: string }> {
     try {
-      const res = await fetch(apiUrl('/api/email/send-reset-password'), {
+      const res = await fetch('/api/email/send-reset-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim().toLowerCase(), name, code: code?.trim() }),

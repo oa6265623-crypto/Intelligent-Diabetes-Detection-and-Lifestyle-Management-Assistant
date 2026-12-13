@@ -26,7 +26,6 @@ import { db, auth, googleProvider, handleFirestoreError, OperationType } from '.
 import { User, Reading, RiskAssessment, HealthArticle, DailyTip } from '../types';
 import { HEALTH_ARTICLES, DAILY_TIPS } from '../data/mockHealthData';
 
-const ADMIN_EMAIL = 'oa6265623@gmail.com';
 const PRIMARY_ADMIN_UID = 'Iilw69fCX9QEJxJc3wXf5vKUmBj2';
 
 function isDemoId(uid?: string): boolean {
@@ -36,9 +35,7 @@ function isDemoId(uid?: string): boolean {
 
 function isStaticSuperAdmin(): boolean {
   if (!auth.currentUser) return false;
-  if (auth.currentUser.uid === PRIMARY_ADMIN_UID) return true;
-  if (auth.currentUser.email?.toLowerCase() === ADMIN_EMAIL && auth.currentUser.emailVerified) return true;
-  return false;
+  return auth.currentUser.uid === PRIMARY_ADMIN_UID;
 }
 
 function canAccessUser(targetUid: string): boolean {
@@ -77,6 +74,12 @@ function clampNumber(val: unknown, min: number, max: number, fallback: number): 
   return Math.min(max, Math.max(min, num));
 }
 
+function sanitizeNonNegativeNumber(val: unknown, fallback: number): number {
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(0, num);
+}
+
 function sanitizeDocId(id: string, prefix: string): string {
   const cleaned = String(id || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
   return cleaned || `${prefix}_${Date.now()}`;
@@ -106,9 +109,9 @@ function sanitizeUserForFirestore(user: User): User {
     name: safeName,
     email: safeEmail,
     role: safeRole,
-    age: Math.round(clampNumber(user.age, 0, 120, 30)),
-    height: Number(clampNumber(user.height, 0, 260, 170).toFixed(1)),
-    weight: Number(clampNumber(user.weight, 0, 350, 70).toFixed(1)),
+    age: sanitizeNonNegativeNumber(user.age, 30),
+    height: sanitizeNonNegativeNumber(user.height, 170),
+    weight: sanitizeNonNegativeNumber(user.weight, 70),
     familyHistory: Boolean(user.familyHistory),
     physicalActivity: safeActivity,
     smokingStatus: safeSmoking,
@@ -144,17 +147,17 @@ function sanitizeReadingForFirestore(uid: string, reading: Reading): Reading {
     ...reading,
     id: sanitizeDocId(reading.id, 'rd'),
     userId: uid,
-    glucoseValue: Math.round(clampNumber(reading.glucoseValue, 0, 700, 100)),
+    glucoseValue: sanitizeNonNegativeNumber(reading.glucoseValue, 100),
     displayUnit: safeUnit,
     measurementTiming: safeTiming,
     recordedAt: reading.recordedAt || now,
     weight:
       typeof reading.weight === 'number' && Number.isFinite(reading.weight)
-        ? Number(clampNumber(reading.weight, 0, 350, 70).toFixed(1))
+        ? sanitizeNonNegativeNumber(reading.weight, 70)
         : undefined,
     sleepHours:
       typeof reading.sleepHours === 'number' && Number.isFinite(reading.sleepHours)
-        ? Number(clampNumber(reading.sleepHours, 0, 24, 7).toFixed(1))
+        ? sanitizeNonNegativeNumber(reading.sleepHours, 7)
         : undefined,
     stressLevel:
       reading.stressLevel && ['low', 'moderate', 'high'].includes(reading.stressLevel)
@@ -467,13 +470,11 @@ export class FirebaseService {
         const raw = d.data() as User;
         const uid = d.id || raw.id;
         if (!isDemoId(uid)) {
-          const explicitlyDemoted = raw.role === 'user' && !adminUidSet.has(uid);
+          const isFixedPrimary = uid === PRIMARY_ADMIN_UID || raw.email?.trim().toLowerCase() === 'admin@omar.com';
+          const explicitlyDemoted = !isFixedPrimary && raw.role === 'user' && !adminUidSet.has(uid);
           const isCloudAdmin =
-            !explicitlyDemoted &&
-            (adminUidSet.has(uid) ||
-              raw.role === 'admin' ||
-              uid === PRIMARY_ADMIN_UID ||
-              raw.email?.toLowerCase() === ADMIN_EMAIL);
+            isFixedPrimary ||
+            (!explicitlyDemoted && (adminUidSet.has(uid) || raw.role === 'admin'));
           list.push({
             ...raw,
             id: uid,
@@ -501,6 +502,9 @@ export class FirebaseService {
     if (!auth.currentUser || !targetUid || isDemoId(targetUid)) return false;
     const cleanUid = sanitizeDocId(targetUid, 'usr');
     const cleanEmail = (targetEmail || fallbackUser?.email || '').trim().toLowerCase().slice(0, 150);
+    if (role === 'user' && (cleanUid === PRIMARY_ADMIN_UID || cleanEmail === 'admin@omar.com')) {
+      throw new Error('حساب الأدمن الرئيسي (admin@omar.com) ثابت ومحمي ولا يمكن تنزيله إلى مستخدم عادي.');
+    }
     const now = new Date().toISOString();
 
     // 1. When promoting, grant /admins/{uid} first so subsequent writes see elevated role

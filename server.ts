@@ -20,75 +20,15 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = parseInt(
-  process.env.PORT || (process.env.NODE_ENV === 'production' ? '7860' : '3000'),
-  10
-);
+const PORT = parseInt(process.env.PORT || '3000', 10);
 const FIXED_ADMIN_EMAIL = 'admin@omar.com';
-const rawEnvAdminEmail = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-const ENV_ADMIN_EMAIL = rawEnvAdminEmail.includes('@') ? rawEnvAdminEmail : FIXED_ADMIN_EMAIL;
 const ADMIN_EMAIL = FIXED_ADMIN_EMAIL;
-const ALLOWED_ADMIN_EMAILS = new Set([FIXED_ADMIN_EMAIL, ENV_ADMIN_EMAIL]);
+const ALLOWED_ADMIN_EMAILS = new Set([FIXED_ADMIN_EMAIL]);
 const FIXED_TEST_USER_EMAIL = 'test@omar.com';
 const rawEnvTestEmail = (process.env.TEST_USER_EMAIL || '').trim().toLowerCase();
 const TEST_USER_EMAIL = rawEnvTestEmail.includes('@') ? rawEnvTestEmail : FIXED_TEST_USER_EMAIL;
 
-app.set('trust proxy', 1);
 app.use(express.json({ limit: '15mb' }));
-
-// CORS middleware: allows same-origin requests, *.hf.space, configured APP_URL, and local dev origins
-function isAllowedCorsOrigin(origin: string, req: express.Request): boolean {
-  try {
-    const parsed = new URL(origin);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
-    const host = parsed.hostname.toLowerCase();
-
-    // Allow same-origin matching Host or X-Forwarded-Host
-    const forwardedHost = typeof req.headers['x-forwarded-host'] === 'string'
-      ? req.headers['x-forwarded-host'].split(',')[0].trim().toLowerCase()
-      : '';
-    const reqHost = (forwardedHost || req.get('host') || '').toLowerCase();
-    if (reqHost && parsed.host.toLowerCase() === reqHost) return true;
-
-    // Allow Hugging Face Spaces (*.hf.space) and Hugging Face Hub
-    if (parsed.protocol === 'https:' && (host.endsWith('.hf.space') || host === 'huggingface.co')) {
-      return true;
-    }
-
-    // Allow local development
-    if (host === 'localhost' || host === '127.0.0.1') return true;
-
-    // Allow configured APP_URL origin
-    const configuredAppUrl = (process.env.APP_URL || '').trim();
-    if (configuredAppUrl) {
-      try {
-        if (new URL(configuredAppUrl).origin === parsed.origin) return true;
-      } catch {
-        // Ignore malformed APP_URL
-      }
-    }
-
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-app.use((req, res, next) => {
-  const origin = req.headers.origin;
-  if (typeof origin === 'string' && origin.trim()) {
-    if (isAllowedCorsOrigin(origin.trim(), req)) {
-      res.setHeader('Access-Control-Allow-Origin', origin.trim());
-      res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Key, X-Requested-With');
-    }
-    if (req.method === 'OPTIONS') {
-      return res.sendStatus(204);
-    }
-  }
-  return next();
-});
 
 // Read Firebase public web apiKey for verifying Firebase Auth ID tokens (env first, local fallback)
 function getFirebaseWebApiKey(): string | null {
@@ -205,7 +145,8 @@ function readDemotedAdmins(): string[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((e): e is string => typeof e === 'string' && e.includes('@'))
-      .map(e => e.trim().toLowerCase());
+      .map(e => e.trim().toLowerCase())
+      .filter(e => !ALLOWED_ADMIN_EMAILS.has(e));
   } catch {
     return [];
   }
@@ -218,7 +159,7 @@ function writeDemotedAdmins(emails: string[]) {
     new Set(
       emails
         .map(e => e.trim().toLowerCase())
-        .filter(e => e && e.includes('@'))
+        .filter(e => e && e.includes('@') && !ALLOWED_ADMIN_EMAILS.has(e))
     )
   );
   fs.writeFileSync(DEMOTED_ADMINS_PATH, JSON.stringify(unique, null, 2), 'utf-8');
@@ -253,13 +194,10 @@ function writeDeletedUsers(entries: string[]) {
 
 function isAuthorizedAdminEmail(email: string): boolean {
   const normalized = email.trim().toLowerCase();
+  if (ALLOWED_ADMIN_EMAILS.has(normalized)) return true;
   if (readDeletedUsers().includes(normalized)) return false;
   if (readDemotedAdmins().includes(normalized)) return false;
-  return (
-    ALLOWED_ADMIN_EMAILS.has(normalized) ||
-    normalized === OWNER_ADMIN_EMAIL ||
-    readPromotedAdmins().includes(normalized)
-  );
+  return readPromotedAdmins().includes(normalized);
 }
 
 function readServerUsers(): ServerUserRecord[] {
@@ -478,6 +416,10 @@ async function verifyFirebaseAdminToken(idToken: string): Promise<boolean> {
   const cloudDeleted = await checkCloudFirestoreDocExists('deletedUsers', verified.uid, idToken);
   if (cloudDeleted) return false;
 
+  if (verified.uid === PRIMARY_ADMIN_FIREBASE_UID || ALLOWED_ADMIN_EMAILS.has(verified.email)) {
+    return true;
+  }
+
   // 1. Authoritative Cloud Firestore /admins/{uid} document always grants admin
   const hasCloudAdminDoc = await checkCloudFirestoreDocExists('admins', verified.uid, idToken);
   if (hasCloudAdminDoc) return true;
@@ -489,10 +431,8 @@ async function verifyFirebaseAdminToken(idToken: string): Promise<boolean> {
   }
 
   const isDemoted = readDemotedAdmins().includes(verified.email);
-  if (!isDemoted) {
-    if (verified.uid === PRIMARY_ADMIN_FIREBASE_UID) return true;
-    if (verified.email === OWNER_ADMIN_EMAIL && verified.emailVerified) return true;
-    if (isAuthorizedAdminEmail(verified.email) && verified.emailVerified) return true;
+  if (!isDemoted && isAuthorizedAdminEmail(verified.email) && verified.emailVerified) {
+    return true;
   }
   return false;
 }
@@ -583,6 +523,17 @@ app.post('/api/admin/exchange-firebase-token', async (req, res) => {
     });
   }
 
+  const isPermanentPrimaryAdmin =
+    verified.uid === PRIMARY_ADMIN_FIREBASE_UID || ALLOWED_ADMIN_EMAILS.has(verified.email);
+
+  if (isPermanentPrimaryAdmin) {
+    return res.json({
+      success: true,
+      isAdmin: true,
+      adminToken: signAdminSessionToken(verified.email)
+    });
+  }
+
   const isDemotedOnServer = readDemotedAdmins().includes(verified.email);
   const hasCloudAdminDoc = await checkCloudFirestoreDocExists('admins', verified.uid, idToken);
   const cloudProfile = !hasCloudAdminDoc
@@ -605,11 +556,7 @@ app.post('/api/admin/exchange-firebase-token', async (req, res) => {
     });
   }
 
-  const isBootstrapAdmin =
-    !isDemotedOnServer &&
-    (verified.uid === PRIMARY_ADMIN_FIREBASE_UID ||
-      (verified.email === OWNER_ADMIN_EMAIL && verified.emailVerified));
-  const isCloudAdmin = hasCloudAdminDoc || isBootstrapAdmin;
+  const isCloudAdmin = hasCloudAdminDoc;
   const isServerAdmin = !isDemotedOnServer && isAuthorizedAdminEmail(verified.email);
 
   if (hasCloudAdminDoc && !isServerAdmin) {
@@ -944,10 +891,18 @@ app.post('/api/admin/users/role', requireMlAdminAuth, (req, res) => {
     });
   }
 
+  if (role === 'user' && (ALLOWED_ADMIN_EMAILS.has(email) || userId === PRIMARY_ADMIN_FIREBASE_UID)) {
+    return res.status(403).json({
+      success: false,
+      code: 'PRIMARY_ADMIN_LOCKED',
+      error: 'حساب الأدمن الرئيسي (admin@omar.com) ثابت ومحمي ولا يمكن تنزيله إلى مستخدم عادي.'
+    });
+  }
+
   const promoted = readPromotedAdmins().filter(e => e !== email);
   const demoted = readDemotedAdmins().filter(e => e !== email);
   if (role === 'admin') {
-    if (!ALLOWED_ADMIN_EMAILS.has(email) && email !== OWNER_ADMIN_EMAIL) {
+    if (!ALLOWED_ADMIN_EMAILS.has(email)) {
       promoted.push(email);
     }
   } else {
@@ -1077,16 +1032,24 @@ app.delete('/api/admin/users/:emailOrId', requireMlAdminAuth, (req, res) => {
       u.email.trim().toLowerCase() !== rawParam &&
       (!queryEmail || u.email.trim().toLowerCase() !== queryEmail)
   );
-  writeServerUsers(filtered);
-
   const emailToRemove = target?.email?.trim().toLowerCase() || queryEmail || (rawParam.includes('@') ? rawParam : '');
   const uidToRemove = target?.id?.toLowerCase() || (!rawParam.includes('@') ? rawParam : '');
 
+  if (
+    ALLOWED_ADMIN_EMAILS.has(emailToRemove) ||
+    uidToRemove === PRIMARY_ADMIN_FIREBASE_UID.toLowerCase()
+  ) {
+    return res.status(403).json({
+      success: false,
+      code: 'PRIMARY_ADMIN_LOCKED',
+      error: 'حساب الأدمن الرئيسي (admin@omar.com) محمي ولا يمكن حذفه.'
+    });
+  }
+
+  writeServerUsers(filtered);
+
   if (emailToRemove) {
     writePromotedAdmins(readPromotedAdmins().filter(e => e !== emailToRemove));
-    if (ALLOWED_ADMIN_EMAILS.has(emailToRemove) || emailToRemove === OWNER_ADMIN_EMAIL) {
-      writeDemotedAdmins([...readDemotedAdmins(), emailToRemove]);
-    }
     activatedEmails.delete(emailToRemove);
   }
 
@@ -1190,7 +1153,7 @@ app.post('/api/auth/login', async (req, res) => {
       const { salt, hash } = hashPasswordScrypt(password);
       const cp = fbCheck.cloudProfile;
       const effectiveIsAdmin = isAuthorizedAdminEmail(email) || Boolean(fbCheck.cloudIsAdmin);
-      if (fbCheck.cloudIsAdmin && !readPromotedAdmins().includes(email) && email !== FIXED_ADMIN_EMAIL && email !== OWNER_ADMIN_EMAIL) {
+      if (fbCheck.cloudIsAdmin && !readPromotedAdmins().includes(email) && !ALLOWED_ADMIN_EMAILS.has(email)) {
         writePromotedAdmins([...readPromotedAdmins(), email]);
       }
       const bootstrapped: ServerUserRecord = {
@@ -1387,9 +1350,9 @@ app.post('/api/auth/sync-profile', async (req, res) => {
   }
 
   if (typeof req.body?.name === 'string' && req.body.name.trim()) users[idx].name = req.body.name.trim().slice(0, 100);
-  if (typeof req.body?.age === 'number' && req.body.age >= 0 && req.body.age <= 120) users[idx].age = Math.round(req.body.age);
-  if (typeof req.body?.height === 'number' && req.body.height >= 0 && req.body.height <= 260) users[idx].height = req.body.height;
-  if (typeof req.body?.weight === 'number' && req.body.weight >= 0 && req.body.weight <= 350) users[idx].weight = req.body.weight;
+  if (typeof req.body?.age === 'number' && Number.isFinite(req.body.age) && req.body.age >= 0) users[idx].age = req.body.age;
+  if (typeof req.body?.height === 'number' && Number.isFinite(req.body.height) && req.body.height >= 0) users[idx].height = req.body.height;
+  if (typeof req.body?.weight === 'number' && Number.isFinite(req.body.weight) && req.body.weight >= 0) users[idx].weight = req.body.weight;
   if (typeof req.body?.familyHistory === 'boolean') users[idx].familyHistory = req.body.familyHistory;
   if (typeof req.body?.physicalActivity === 'string') users[idx].physicalActivity = req.body.physicalActivity as any;
   if (typeof req.body?.smokingStatus === 'string') users[idx].smokingStatus = req.body.smokingStatus as any;
@@ -2349,115 +2312,6 @@ async function sendSupabaseEdgeFunctionEmail(params: {
   return { ok: false, error: data?.error || data?.message || `Supabase Edge Function HTTP ${res.status}` };
 }
 
-// =========================================================================
-// Google Apps Script HTTPS Email Relay (Primary for Hugging Face Spaces)
-// =========================================================================
-function resolveEmailWebhookConfig(): { configured: boolean; url: string; secret: string; host: string | null } {
-  const url = cleanEnvSecret(process.env.EMAIL_WEBHOOK_URL);
-  const secret = cleanEnvSecret(process.env.EMAIL_WEBHOOK_SECRET);
-  if (!url) {
-    return { configured: false, url: '', secret: '', host: null };
-  }
-  try {
-    const parsed = new URL(url);
-    const hostname = parsed.hostname.toLowerCase();
-    const isPrivateOrLoopback =
-      hostname === 'localhost' ||
-      hostname === '127.0.0.1' ||
-      hostname === '::1' ||
-      hostname === '0.0.0.0' ||
-      hostname.startsWith('10.') ||
-      hostname.startsWith('192.168.') ||
-      hostname.startsWith('169.254.') ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(hostname);
-    if (parsed.protocol !== 'https:' || isPrivateOrLoopback) {
-      return { configured: false, url: '', secret: '', host: null };
-    }
-    return { configured: true, url: parsed.toString(), secret, host: parsed.host };
-  } catch {
-    return { configured: false, url: '', secret: '', host: null };
-  }
-}
-
-function htmlToPlainText(html: string): string {
-  return html
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|h[1-6]|tr|li)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-async function sendAppsScriptWebhookEmail(params: {
-  to: string;
-  subject: string;
-  html: string;
-  text?: string;
-  attachments?: Array<{ filename: string; content: Buffer; contentType?: string }>;
-}): Promise<{ ok: boolean; error?: string; status?: number }> {
-  const cfg = resolveEmailWebhookConfig();
-  if (!cfg.configured) {
-    return { ok: false, error: 'EMAIL_WEBHOOK_URL is not configured or invalid (HTTPS required).' };
-  }
-
-  const payload: Record<string, unknown> = {
-    token: cfg.secret,
-    to: params.to,
-    subject: params.subject,
-    html: params.html,
-    text: params.text || htmlToPlainText(params.html)
-  };
-
-  if (params.attachments && params.attachments.length > 0) {
-    payload.attachments = params.attachments.map(a => ({
-      filename: a.filename,
-      contentBase64: a.content.toString('base64'),
-      contentType: a.contentType || 'application/octet-stream'
-    }));
-  }
-
-  try {
-    // Google Apps Script Web Apps return a 302 redirect on POST; redirect: 'follow' reads the final JSON payload
-    const res = await fetch(cfg.url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json'
-      },
-      redirect: 'follow',
-      body: JSON.stringify(payload)
-    });
-
-    const rawText = await res.text();
-    let data: any = null;
-    try {
-      data = JSON.parse(rawText);
-    } catch {
-      data = null;
-    }
-
-    if (res.ok && data && data.ok === true) {
-      return { ok: true };
-    }
-
-    const errMsg =
-      (data && (data.error || data.message)) ||
-      (!res.ok ? `Email webhook HTTP ${res.status}` : 'Email webhook did not return { ok: true }');
-    return { ok: false, status: res.ok ? 502 : res.status, error: String(errMsg) };
-  } catch (err: any) {
-    return { ok: false, status: 502, error: err?.message || 'Failed to reach EMAIL_WEBHOOK_URL' };
-  }
-}
-
 const SMTP_USER_ENV_KEYS = ['SMTP_USER', 'GMAIL_USER', 'EMAIL_USER', 'MAIL_USER', 'gmail', 'GMAIL'] as const;
 const SMTP_PASS_ENV_KEYS = [
   'SMTP_PASS',
@@ -2487,17 +2341,15 @@ let cachedWorkingSmtp: ResolvedSmtpConfig | null = null;
 
 function getSmtpEnvDiagnostics() {
   const detectedMailKeys = Object.keys(process.env)
-    .filter(k => /supa|resend|brevo|sendgrid|smtp|mail|gmail|app_pass|webhook/i.test(k))
+    .filter(k => /supa|resend|brevo|sendgrid|smtp|mail|gmail|app_pass/i.test(k))
     .sort();
 
   const resolved = resolveSmtpCredentials();
   const strippedPass = resolved.pass.replace(/\s+/g, '');
   const sb = resolveSupabaseConfig();
-  const webhook = resolveEmailWebhookConfig();
 
   return {
     detectedMailKeys,
-    webhookConfigured: webhook.configured,
     supabaseConfigured: sb.configured,
     supabaseUrlKey: sb.urlKey,
     supabaseAnonKeyName: sb.anonKeyName,
@@ -2685,35 +2537,145 @@ function formatSmtpError(error: any): { status: number; code: string; message: s
   };
 }
 
-function getFromAddress(userOverride?: string) {
-  const sender = userOverride || resolveSmtpCredentials().user || ADMIN_EMAIL;
-  return process.env.EMAIL_FROM || `GlucoSense AI <${sender}>`;
+const STRICT_EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
+
+function parseRecipientEmails(raw: unknown, maxCount = 5): { valid: string[]; invalid: string[] } {
+  if (typeof raw !== 'string') return { valid: [], invalid: [] };
+  const parts = raw
+    .split(/[,;،\s]+/)
+    .map(p => p.trim())
+    .filter(Boolean);
+  const seen = new Set<string>();
+  const valid: string[] = [];
+  const invalid: string[] = [];
+  for (const part of parts) {
+    if (/[\r\n]/.test(part) || !STRICT_EMAIL_REGEX.test(part)) {
+      invalid.push(part);
+      continue;
+    }
+    const lower = part.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      valid.push(lower);
+    }
+  }
+  return { valid: valid.slice(0, maxCount), invalid };
 }
 
-// API: Check email service status (checks Google Apps Script HTTPS Relay, Firebase Auth Email, Gmail SMTP, Supabase, Resend)
+function isDeliverableReplyTo(email?: string | null): boolean {
+  if (!email || typeof email !== 'string') return false;
+  const trimmed = email.trim().toLowerCase();
+  if (/[\r\n]/.test(trimmed) || !STRICT_EMAIL_REGEX.test(trimmed)) return false;
+  const domain = trimmed.split('@')[1] || '';
+  if (domain === 'omar.com' || domain === 'example.com' || domain === 'localhost') return false;
+  return true;
+}
+
+function sanitizeHeaderDisplayName(raw?: string): string {
+  const cleaned = String(raw || '')
+    .replace(/[\r\n"<>\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.slice(0, 60);
+}
+
+function getFromAddress(userOverride?: string, displayNameOverride?: string) {
+  const authenticatedSender = (userOverride || resolveSmtpCredentials().user || ADMIN_EMAIL).trim();
+  const displayName = sanitizeHeaderDisplayName(displayNameOverride) || 'GlucoSense AI';
+  // Always align the From address with the verified authenticated SMTP user so external providers
+  // (Gmail, Yahoo, Outlook, iCloud, clinics) pass SPF/DKIM/DMARC instead of rejecting or spam-filtering.
+  if (authenticatedSender && authenticatedSender.includes('@')) {
+    return `"${displayName}" <${authenticatedSender}>`;
+  }
+  return cleanEnvSecret(process.env.EMAIL_FROM) || `"${displayName}" <${ADMIN_EMAIL}>`;
+}
+
+function verifyAdminSessionPayload(token: string): { sub: string; role: string } | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [payload, sig] = parts;
+    const expectedSig = crypto
+      .createHmac('sha256', SESSION_SIGNING_SECRET)
+      .update(payload)
+      .digest('base64url');
+    if (!verifySecretString(sig, expectedSig)) return null;
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as {
+      sub?: string;
+      role?: string;
+      exp?: number;
+    };
+    if (
+      decoded.role === 'admin' &&
+      typeof decoded.sub === 'string' &&
+      isAuthorizedAdminEmail(decoded.sub) &&
+      typeof decoded.exp === 'number' &&
+      decoded.exp > Date.now()
+    ) {
+      return { sub: decoded.sub.trim().toLowerCase(), role: 'admin' };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveAuthenticatedEmailSender(
+  req: express.Request
+): Promise<{ email: string; role: string; authType: 'firebase' | 'admin' | 'session' } | null> {
+  const authHeader = req.headers.authorization;
+  const bearerToken =
+    typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
+  if (!bearerToken) return null;
+
+  const adminSession = verifyAdminSessionPayload(bearerToken);
+  if (adminSession) {
+    return { email: adminSession.sub, role: 'admin', authType: 'admin' };
+  }
+
+  const userSession = verifyUserSessionToken(bearerToken);
+  if (userSession) {
+    return { email: userSession.sub, role: userSession.role, authType: 'session' };
+  }
+
+  const fbUser = await verifyFirebaseUserToken(bearerToken);
+  if (fbUser && fbUser.email) {
+    return {
+      email: fbUser.email,
+      role: isAuthorizedAdminEmail(fbUser.email) ? 'admin' : 'user',
+      authType: 'firebase'
+    };
+  }
+
+  return null;
+}
+
+const reportRateLimitStore = new Map<string, number[]>();
+const REPORT_RATE_LIMIT_MAX = 15;
+const REPORT_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+
+function checkReportRateLimit(key: string): boolean {
+  const now = Date.now();
+  const timestamps = (reportRateLimitStore.get(key) || []).filter(ts => now - ts < REPORT_RATE_LIMIT_WINDOW_MS);
+  if (timestamps.length >= REPORT_RATE_LIMIT_MAX) {
+    reportRateLimitStore.set(key, timestamps);
+    return false;
+  }
+  timestamps.push(now);
+  reportRateLimitStore.set(key, timestamps);
+  return true;
+}
+
+// API: Check email service status (checks Firebase Auth Email, Gmail SMTP, Supabase, Resend)
 app.get('/api/email/status', async (_req, res) => {
   const diag = getSmtpEnvDiagnostics();
   const sb = resolveSupabaseConfig();
   const resolved = resolveSmtpCredentials();
-  const webhook = resolveEmailWebhookConfig();
   const fbStatus = await checkFirebaseEmailAuthEnabled();
 
-  // 0. Google Apps Script HTTPS Email Relay (Primary for Hugging Face Spaces where SMTP ports are blocked)
-  if (webhook.configured) {
-    return res.json({
-      configured: true,
-      provider: 'webhook',
-      service: 'Google Apps Script HTTPS Relay',
-      sender: cleanEnvSecret(process.env.EMAIL_FROM) || webhook.host || 'Google Apps Script',
-      host: webhook.host || 'script.google.com',
-      port: 443,
-      firebaseEmailEnabled: fbStatus.enabled,
-      smtpConfigured: false,
-      ...diag
-    });
-  }
-
-  // Probe Gmail SMTP live only when EMAIL_WEBHOOK_URL is not configured (local dev fallback)
+  // Probe Gmail SMTP live
   let smtpWorking = false;
   let smtpConfig: { user: string; host: string; port: number } | null = null;
   let smtpErrorMsg: string | null = null;
@@ -2820,13 +2782,24 @@ app.get('/api/email/status', async (_req, res) => {
   });
 });
 
-// API: Send Test Email (Admin-only; supports Supabase Auth, Resend, or Gmail SMTP)
+// API: Send Test Email (Admin-only; prioritizes Gmail SMTP so any recipient works, falls back to Resend/Supabase)
 app.post('/api/email/test', requireMlAdminAuth, async (req, res) => {
   try {
     const { to } = req.body;
     const sb = resolveSupabaseConfig();
     const resolved = resolveSmtpCredentials();
-    const recipient = (typeof to === 'string' && to.trim().includes('@') ? to.trim() : '') || resolved.user || ADMIN_EMAIL;
+    let recipient = resolved.user || ADMIN_EMAIL;
+    if (typeof to === 'string' && to.trim().length > 0) {
+      const parsed = parseRecipientEmails(to, 1);
+      if (parsed.valid.length === 0 || parsed.invalid.length > 0) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_RECIPIENT',
+          error: 'يرجى إدخال بريد إلكتروني صحيح للمستلم.'
+        });
+      }
+      recipient = parsed.valid[0];
+    }
 
     const testHtml = `
       <div style="font-family: Arial, sans-serif; direction: rtl; text-align: right; padding: 20px; background-color: #f8fafc; border-radius: 12px; max-width: 600px; margin: auto; border: 1px solid #e2e8f0;">
@@ -2847,26 +2820,32 @@ app.post('/api/email/test', requireMlAdminAuth, async (req, res) => {
     `;
 
     const testSubject = '✅ تجربة ناجحة: نظام إرسال الإيميلات يعمل بنجاح - GlucoSense AI';
-    const webhook = resolveEmailWebhookConfig();
 
-    // 0. Primary: Google Apps Script HTTPS Relay (when EMAIL_WEBHOOK_URL is set)
-    if (webhook.configured) {
-      const whRes = await sendAppsScriptWebhookEmail({
+    // 1. Primary: Verified Gmail SMTP (delivers to ANY recipient address worldwide)
+    let smtpError: any = null;
+    try {
+      const { transporter, config } = await getVerifiedTransporter();
+      const info = await transporter.sendMail({
+        from: getFromAddress(config.user),
         to: recipient,
         subject: testSubject,
-        html: testHtml
+        html: testHtml,
       });
-      if (whRes.ok) {
-        return res.json({ success: true, provider: 'webhook', recipient });
+      const accepted = Array.isArray(info.accepted) ? info.accepted.map(String) : [];
+      const rejected = Array.isArray(info.rejected) ? info.rejected.map(String) : [];
+      if (accepted.length === 0 && rejected.length > 0) {
+        return res.status(502).json({
+          success: false,
+          code: 'RECIPIENT_REJECTED',
+          error: `رفض خادم البريد تسليم الرسالة إلى: ${rejected.join(', ')}`
+        });
       }
-      return res.status(whRes.status || 502).json({
-        success: false,
-        code: 'WEBHOOK_SEND_FAILED',
-        error: whRes.error || 'تعذر إرسال رسالة الاختبار عبر Google Apps Script Relay.'
-      });
+      return res.json({ success: true, provider: 'smtp', messageId: info.messageId, recipient, accepted, rejected });
+    } catch (err: any) {
+      smtpError = err;
     }
 
-    // 1. If Resend is configured, send rich HTML test email
+    // 2. Fallback: Resend API
     if (sb.resendApiKey) {
       const r = await sendResendEmail({
         to: recipient,
@@ -2878,7 +2857,7 @@ app.post('/api/email/test', requireMlAdminAuth, async (req, res) => {
       }
     }
 
-    // 2. If Supabase Auth is configured, send real Supabase verification/magic-link test email
+    // 3. Fallback: Supabase Auth OTP test email
     if (sb.configured) {
       const redirectTo = `${getAppBaseUrl(req)}/?activated=1&email=${encodeURIComponent(recipient)}`;
       const sbTest = await sendSupabaseOtpTestEmail(recipient, redirectTo);
@@ -2892,16 +2871,8 @@ app.post('/api/email/test', requireMlAdminAuth, async (req, res) => {
       });
     }
 
-    // 3. Local Development Fallback: Gmail SMTP (only when EMAIL_WEBHOOK_URL is not set)
-    const { transporter, config } = await getVerifiedTransporter();
-    const info = await transporter.sendMail({
-      from: getFromAddress(config.user),
-      to: recipient,
-      subject: testSubject,
-      html: testHtml,
-    });
-
-    return res.json({ success: true, provider: 'smtp', messageId: info.messageId, recipient });
+    const formatted = formatSmtpError(smtpError);
+    return res.status(formatted.status).json({ success: false, code: formatted.code, error: formatted.message });
   } catch (error: any) {
     const formatted = formatSmtpError(error);
     return res.status(formatted.status).json({ success: false, code: formatted.code, error: formatted.message });
@@ -3004,26 +2975,8 @@ app.post('/api/email/send-verification', async (req, res) => {
     `;
 
     const verificationSubject = `تفعيل حسابك في GlucoSense AI (رمز التأكيد: ${verificationCode})`;
-    const webhook = resolveEmailWebhookConfig();
 
-    // 0. Primary: Google Apps Script HTTPS Relay (when EMAIL_WEBHOOK_URL is set)
-    if (webhook.configured) {
-      const whRes = await sendAppsScriptWebhookEmail({
-        to: normalizedEmail,
-        subject: verificationSubject,
-        html: verificationHtml
-      });
-      if (whRes.ok) {
-        return res.json({ success: true, provider: 'webhook', code: verificationCode });
-      }
-      return res.status(whRes.status || 502).json({
-        success: false,
-        code: 'WEBHOOK_SEND_FAILED',
-        error: whRes.error || 'تعذر إرسال بريد التفعيل عبر Google Apps Script Relay.'
-      });
-    }
-
-    // 1. Local Development Fallback: Verified Gmail SMTP (only when EMAIL_WEBHOOK_URL is not set)
+    // 1. Primary: Verified Gmail SMTP
     let smtpError: any = null;
     try {
       const { transporter, config } = await getVerifiedTransporter();
@@ -3244,26 +3197,8 @@ app.post('/api/email/send-reset-password', async (req, res) => {
     `;
 
     const resetSubject = `رمز إعادة تعيين كلمة المرور: ${resetCode} - GlucoSense AI`;
-    const webhook = resolveEmailWebhookConfig();
 
-    // 0. Primary: Google Apps Script HTTPS Relay (when EMAIL_WEBHOOK_URL is set)
-    if (webhook.configured) {
-      const whRes = await sendAppsScriptWebhookEmail({
-        to: normalizedEmail,
-        subject: resetSubject,
-        html: resetHtml
-      });
-      if (whRes.ok) {
-        return res.json({ success: true, provider: 'webhook', code: resetCode });
-      }
-      return res.status(whRes.status || 502).json({
-        success: false,
-        code: 'WEBHOOK_SEND_FAILED',
-        error: whRes.error || 'تعذر إرسال رمز الاستعادة عبر Google Apps Script Relay.'
-      });
-    }
-
-    // 1. Local Development Fallback: Verified Gmail SMTP (only when EMAIL_WEBHOOK_URL is not set)
+    // 1. Primary: Verified Gmail SMTP
     let smtpError: any = null;
     try {
       const { transporter, config } = await getVerifiedTransporter();
@@ -3324,27 +3259,71 @@ app.post('/api/email/check-reset-code', (req, res) => {
   return res.json({ valid: false });
 });
 
-const ALLOWED_ATTACHMENT_EXTS = new Set(['.pdf', '.csv', '.txt', '.png', '.jpg', '.jpeg']);
-const MAX_TOTAL_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB
+const ALLOWED_ATTACHMENT_EXTS = new Set([
+  '.pdf',
+  '.csv',
+  '.txt',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.doc',
+  '.docx',
+  '.xls',
+  '.xlsx'
+]);
+const MAX_TOTAL_ATTACHMENT_BYTES = 8 * 1024 * 1024; // 8 MB
 
 function sanitizeAttachmentFilename(raw: string): string {
-  const base = path.basename(raw || 'report.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
-  return base.slice(0, 120) || 'report.pdf';
+  const baseName = path.basename(raw || 'report.pdf');
+  const ext = path.extname(baseName).toLowerCase();
+  const stem = baseName
+    .slice(0, ext ? -ext.length : undefined)
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  const safeStem = stem || 'medical_report';
+  return `${safeStem.slice(0, 100)}${ext || '.pdf'}`;
 }
 
-// API: Send Glucose Report to Email (Supports Resend, Supabase Edge Function, or Gmail SMTP)
+// API: Send Glucose Report to Email (Any authenticated user can send to any recipient email(s))
 app.post('/api/email/send-report', async (req, res) => {
   try {
+    const authUser = await resolveAuthenticatedEmailSender(req);
+    if (!authUser) {
+      return res.status(401).json({
+        success: false,
+        code: 'AUTH_REQUIRED',
+        error: 'يرجى تسجيل الدخول بحسابك أولاً لتتمكن من إرسال التقارير الطبية بالبريد الإلكتروني.'
+      });
+    }
+
+    if (!checkReportRateLimit(authUser.email)) {
+      return res.status(429).json({
+        success: false,
+        code: 'RATE_LIMITED',
+        error: 'تم تجاوز الحد المؤقت لإرسال التقارير. يرجى الانتظار بضع دقائق ثم المحاولة مجدداً.'
+      });
+    }
+
     const { to, userName, avgGlucose, totalLogs, inRangePercent, notes, recentReadings, attachments } = req.body;
-    if (!to || typeof to !== 'string' || !to.includes('@')) {
-      return res.status(400).json({ success: false, error: 'يرجى إدخال بريد إلكتروني صحيح للمستلم.' });
+    const { valid: recipients, invalid: invalidRecipients } = parseRecipientEmails(to, 5);
+    if (recipients.length === 0 || invalidRecipients.length > 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_RECIPIENT',
+        error:
+          invalidRecipients.length > 0
+            ? `يوجد بريد إلكتروني غير صالح: ${invalidRecipients[0]}. يرجى التأكد من كتابة البريد بشكل صحيح.`
+            : 'يرجى إدخال بريد إلكتروني صحيح للمستلم.'
+      });
     }
 
     // Validate optional attachments before dispatching
     const mailAttachments: Array<{ filename: string; content: Buffer; contentType?: string }> = [];
     if (Array.isArray(attachments)) {
-      if (attachments.length > 2) {
-        return res.status(400).json({ success: false, error: 'الحد الأقصى للمرفقات هو ملفان فقط لكل رسالة.' });
+      if (attachments.length > 3) {
+        return res.status(400).json({ success: false, error: 'الحد الأقصى للمرفقات هو 3 ملفات فقط لكل رسالة.' });
       }
       let totalBytes = 0;
       for (const item of attachments) {
@@ -3356,7 +3335,7 @@ app.post('/api/email/send-report', async (req, res) => {
         if (!ALLOWED_ATTACHMENT_EXTS.has(ext)) {
           return res.status(400).json({
             success: false,
-            error: `نوع الملف (${ext || 'غير معروف'}) غير مسموح. الأنواع المسموحة: PDF, CSV, TXT, PNG, JPG.`
+            error: `نوع الملف (${ext || 'غير معروف'}) غير مسموح. الأنواع المسموحة: PDF, CSV, TXT, PNG, JPG, WEBP, DOC/DOCX, XLS/XLSX.`
           });
         }
         const cleanedBase64 = item.contentBase64.replace(/^data:[^;]+;base64,/, '').trim();
@@ -3366,7 +3345,7 @@ app.post('/api/email/send-report', async (req, res) => {
         if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
           return res.status(400).json({
             success: false,
-            error: 'حجم المرفقات يتجاوز الحد الأقصى المسموح به (5 ميجابايت).'
+            error: 'حجم المرفقات يتجاوز الحد الأقصى المسموح به (8 ميجابايت).'
           });
         }
         mailAttachments.push({
@@ -3377,7 +3356,9 @@ app.post('/api/email/send-report', async (req, res) => {
       }
     }
 
-    const recipient = to.trim();
+    const recipientHeader = recipients.join(', ');
+    const displayUserName = typeof userName === 'string' && userName.trim() ? userName.trim() : authUser.email;
+    const replyToAddress = isDeliverableReplyTo(authUser.email) ? authUser.email : undefined;
     const avgDisplay = avgGlucose === undefined || avgGlucose === null || avgGlucose === ''
       ? '--'
       : /mg\/dl|mmol\/l/i.test(String(avgGlucose))
@@ -3415,16 +3396,17 @@ app.post('/api/email/send-report', async (req, res) => {
       ? `<p style="margin-top: 14px; color: #0f766e; font-size: 12px; font-weight: bold;">📎 المرفقات: ${escapeHtml(mailAttachments.map(a => a.filename).join(' ، '))}</p>`
       : '';
 
-    const reportSubject = `📊 التقرير الطبي الدوري لمتابعة سكر الدم - ${escapeHtml(userName || 'المستخدم')}`;
+    const reportSubject = `📊 التقرير الطبي الدوري لمتابعة سكر الدم - ${sanitizeHeaderDisplayName(displayUserName) || 'المستخدم'}`;
     const reportHtml = `
       <div style="font-family: Arial, sans-serif; direction: rtl; text-align: right; padding: 20px; background-color: #f8fafc; border-radius: 12px; max-width: 640px; margin: auto; border: 1px solid #e2e8f0;">
         <div style="text-align: center; margin-bottom: 20px;">
           <h2 style="color: #0d9488; margin: 0;">تقرير متابعة سكر الدم السريري</h2>
-          <p style="color: #64748b; font-size: 13px; margin-top: 5px;">تم التوليد آلياً عبر منصة GlucoSense AI</p>
+          <p style="color: #64748b; font-size: 13px; margin-top: 5px;">تم التوليد والإرسال عبر منصة GlucoSense AI</p>
         </div>
         
         <div style="background-color: #ffffff; padding: 20px; border-radius: 8px; border: 1px solid #cbd5e1;">
-          <p style="color: #334155; font-size: 14px;"><strong>اسم المريض:</strong> ${escapeHtml(userName || 'المستخدم')}</p>
+          <p style="color: #334155; font-size: 14px;"><strong>اسم المريض / المرسل:</strong> ${escapeHtml(displayUserName)}</p>
+          <p style="color: #334155; font-size: 14px;"><strong>بريد الحساب المرسل:</strong> <span dir="ltr">${escapeHtml(authUser.email)}</span></p>
           <p style="color: #334155; font-size: 14px;"><strong>تاريخ إصدار التقرير:</strong> ${escapeHtml(new Date().toLocaleDateString('ar-EG'))}</p>
           
           <hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 15px 0;" />
@@ -3457,74 +3439,102 @@ app.post('/api/email/send-report', async (req, res) => {
     `;
 
     const sb = resolveSupabaseConfig();
-    const webhook = resolveEmailWebhookConfig();
 
-    // 0. Primary: Google Apps Script HTTPS Relay (when EMAIL_WEBHOOK_URL is set)
-    if (webhook.configured) {
-      const whRes = await sendAppsScriptWebhookEmail({
-        to: recipient,
-        subject: reportSubject,
-        html: reportHtml,
-        attachments: mailAttachments
-      });
-      if (whRes.ok) {
-        return res.json({ success: true, provider: 'webhook', recipient, attachmentsCount: mailAttachments.length });
-      }
-      return res.status(whRes.status || 502).json({
-        success: false,
-        code: 'WEBHOOK_SEND_FAILED',
-        error: whRes.error || 'تعذر إرسال التقرير الطبي عبر Google Apps Script Relay.'
-      });
-    }
-
-    // 1. Try Resend API (fast HTTP email with full PDF attachments)
-    if (sb.resendApiKey) {
-      const r = await sendResendEmail({
-        to: recipient,
-        subject: reportSubject,
-        html: reportHtml,
-        attachments: mailAttachments
-      });
-      if (r.ok) {
-        return res.json({ success: true, provider: 'resend', recipient, attachmentsCount: mailAttachments.length });
-      }
-    }
-
-    // 2. Try Supabase Edge Function (if user deployed a send-email Edge Function)
-    if (sb.emailFunctionUrl) {
-      const edgeRes = await sendSupabaseEdgeFunctionEmail({
-        to: recipient,
-        subject: reportSubject,
-        html: reportHtml,
-        attachments: mailAttachments
-      });
-      if (edgeRes.ok) {
-        return res.json({ success: true, provider: 'supabase', recipient, attachmentsCount: mailAttachments.length });
-      }
-    }
-
-    // 3. Local Development Fallback: Gmail SMTP (only when EMAIL_WEBHOOK_URL is not set)
+    // 1. Primary: Verified Gmail SMTP (sends cleanly to ANY external recipient email with full attachments & Reply-To)
+    let smtpError: any = null;
     try {
       const { transporter, config } = await getVerifiedTransporter();
-      await transporter.sendMail({
-        from: getFromAddress(config.user),
-        to: recipient,
+      const senderLabel = sanitizeHeaderDisplayName(displayUserName)
+        ? `${sanitizeHeaderDisplayName(displayUserName)} - GlucoSense AI`
+        : 'GlucoSense AI';
+      const info = await transporter.sendMail({
+        from: getFromAddress(config.user, senderLabel),
+        to: recipients,
+        replyTo: replyToAddress,
         subject: reportSubject,
         attachments: mailAttachments.length > 0 ? mailAttachments : undefined,
         html: reportHtml,
       });
-      return res.json({ success: true, provider: 'smtp', recipient, attachmentsCount: mailAttachments.length });
-    } catch (smtpErr: any) {
-      if (sb.configured) {
-        return res.status(503).json({
+
+      const accepted = Array.isArray(info.accepted) ? info.accepted.map(String) : [];
+      const rejected = Array.isArray(info.rejected) ? info.rejected.map(String) : [];
+      if (accepted.length === 0 && rejected.length > 0) {
+        return res.status(502).json({
           success: false,
-          code: 'REPORT_MAILER_NEEDED',
-          error: 'بريد Supabase Auth مخصص لتفعيل الحسابات واستعادة كلمة المرور فقط؛ لإرسال التقارير الطبية يرجى ضبط EMAIL_WEBHOOK_URL أو RESEND_API_KEY.'
+          code: 'RECIPIENT_REJECTED',
+          error: `تعذر تسليم البريد إلى العنوان التالي: ${rejected.join(', ')}`
         });
       }
-      const formatted = formatSmtpError(smtpErr);
-      return res.status(formatted.status).json({ success: false, code: formatted.code, error: formatted.message });
+
+      return res.json({
+        success: true,
+        provider: 'smtp',
+        recipient: recipientHeader,
+        recipients,
+        accepted,
+        rejected,
+        messageId: info.messageId,
+        attachmentsCount: mailAttachments.length
+      });
+    } catch (smtpErr: any) {
+      smtpError = smtpErr;
     }
+
+    // 2. Fallback: Resend API
+    if (sb.resendApiKey) {
+      let sentCount = 0;
+      for (const rcpt of recipients) {
+        const r = await sendResendEmail({
+          to: rcpt,
+          subject: reportSubject,
+          html: reportHtml,
+          attachments: mailAttachments
+        });
+        if (r.ok) sentCount++;
+      }
+      if (sentCount > 0) {
+        return res.json({
+          success: true,
+          provider: 'resend',
+          recipient: recipientHeader,
+          recipients,
+          attachmentsCount: mailAttachments.length
+        });
+      }
+    }
+
+    // 3. Fallback: Supabase Edge Function
+    if (sb.emailFunctionUrl) {
+      let sentCount = 0;
+      for (const rcpt of recipients) {
+        const edgeRes = await sendSupabaseEdgeFunctionEmail({
+          to: rcpt,
+          subject: reportSubject,
+          html: reportHtml,
+          attachments: mailAttachments
+        });
+        if (edgeRes.ok) sentCount++;
+      }
+      if (sentCount > 0) {
+        return res.json({
+          success: true,
+          provider: 'supabase',
+          recipient: recipientHeader,
+          recipients,
+          attachmentsCount: mailAttachments.length
+        });
+      }
+    }
+
+    if (sb.configured) {
+      return res.status(503).json({
+        success: false,
+        code: 'REPORT_MAILER_NEEDED',
+        error: 'بريد Supabase Auth مخصص لتفعيل الحسابات واستعادة كلمة المرور فقط؛ لإرسال التقارير الطبية يرجى ضبط Gmail SMTP أو RESEND_API_KEY.'
+      });
+    }
+    const formatted = formatSmtpError(smtpError);
+    return res.status(formatted.status).json({ success: false, code: formatted.code, error: formatted.message });
   } catch (error: any) {
     const formatted = formatSmtpError(error);
     return res.status(formatted.status).json({ success: false, code: formatted.code, error: formatted.message });

@@ -9,9 +9,46 @@ export interface RawTrainingRecord {
 
 export interface DatasetSourceInfo {
   name: string;
+  file?: string;
   url: string;
   rows: number;
   region?: string;
+}
+
+export interface PerSourceMetrics {
+  source: string;
+  nTestSamples: number;
+  nPositive: number;
+  nNegative: number;
+  accuracy: number;
+  precision: number;
+  recall: number;
+  f1Score: number;
+  rocAuc: number;
+  confusionMatrix: [[number, number], [number, number]];
+}
+
+export interface EngineeredFeatureTrial {
+  feature: string;
+  kept: boolean;
+  valRocAuc: number;
+  valF1: number;
+  deltaValObjective: number;
+}
+
+export interface TuningCandidateSummary {
+  maxDepth: number;
+  learningRate: number;
+  l2Lambda: number;
+  subsample: number;
+  nTrees: number;
+  decisionThreshold: number;
+  valLoss: number;
+  valRocAuc: number;
+  valF1: number;
+  valRecall: number;
+  valAccuracy: number;
+  valObjective: number;
 }
 
 export interface NormalizedTrainingSample {
@@ -46,7 +83,7 @@ interface TreeNode {
   samples?: number;
   featureIndex?: number;
   threshold?: number;
-  defaultLeft?: boolean;  // Native missing-value split direction (XGBoost-style)
+  defaultLeft?: boolean;  // Fallback split direction if NaN appears
   left?: TreeNode;
   right?: TreeNode;
 }
@@ -59,12 +96,27 @@ export interface TrainedModelArtifact {
   datasetSourceUrl?: string;
   datasetSources?: DatasetSourceInfo[];
   trainedAt: string;
+  baseFeatureNames?: string[];
+  engineeredFeatureNames?: string[];
   featureNames: string[];
   featureMedians: Record<string, number>;
   featureImportances: Record<string, number>;
   baseLogOdds?: number;
   learningRate?: number;
   decisionThreshold?: number;
+  preprocessing?: {
+    deduplication: boolean;
+    duplicatesRemoved: number;
+    imputationStrategy: 'fit_only_median';
+    stratifiedBySourceAndOutcome: boolean;
+    oversamplingUsed: boolean;
+    syntheticDataUsed: boolean;
+  };
+  featureEngineeringSummary?: EngineeredFeatureTrial[];
+  tuningSummary?: {
+    trialsEvaluated: number;
+    bestCandidate: TuningCandidateSummary;
+  };
   metrics: {
     accuracy: number;
     precision: number;
@@ -73,9 +125,12 @@ export interface TrainedModelArtifact {
     rocAuc: number;
     nTotalSamples: number;
     nTrainSamples: number;
+    nFitSamples?: number;
+    nValSamples?: number;
     nTestSamples: number;
     positiveRate: number;
     confusionMatrix: [[number, number], [number, number]];
+    perSource?: PerSourceMetrics[];
   };
   hyperparameters: {
     nTrees: number;
@@ -104,7 +159,7 @@ export const MODEL_SCHEMA_SPEC = {
   requiredColumns: [
     {
       name: 'age',
-      aliases: ['Age', 'AGE', 'patient_age'],
+      aliases: ['Age', 'AGE', 'patient_age', 'RIDAGEYR'],
       type: 'number',
       range: '0 - 120',
       unit: 'years',
@@ -113,7 +168,7 @@ export const MODEL_SCHEMA_SPEC = {
     },
     {
       name: 'bmi',
-      aliases: ['BMI', 'body_mass_index'],
+      aliases: ['BMI', 'body_mass_index', 'BMXBMI'],
       type: 'number',
       range: '10 - 100',
       unit: 'kg/m²',
@@ -127,7 +182,7 @@ export const MODEL_SCHEMA_SPEC = {
       range: '0 (No Diabetes) or 1 (Diabetes)',
       unit: 'target label',
       descriptionEn: 'Ground-truth target label for supervised training',
-      descriptionAr: 'النتيجة الفعلية للتدريب (0 = سليم / غير مصاب، 1 = مصاب بالسكري)'
+      descriptionAr: 'النتيجة الفعلية للتدريب (0 = غير مصاب، 1 = مصاب بالسكري)'
     }
   ],
   optionalColumns: [
@@ -142,7 +197,7 @@ export const MODEL_SCHEMA_SPEC = {
     },
     {
       name: 'fasting_glucose',
-      aliases: ['fastingGlucose', 'Glucose', 'glucose', 'fpg', 'fbs', 'FBS', 'blood_glucose_level'],
+      aliases: ['fastingGlucose', 'Glucose', 'glucose', 'fpg', 'fbs', 'FBS', 'LBXGLU', 'blood_glucose_level'],
       type: 'number',
       range: '35 - 600',
       unit: 'mg/dL',
@@ -151,7 +206,7 @@ export const MODEL_SCHEMA_SPEC = {
     },
     {
       name: 'hba1c',
-      aliases: ['HbA1c', 'HbA1c_level', 'a1c', 'glycohemoglobin'],
+      aliases: ['HbA1c', 'HbA1c_level', 'a1c', 'glycohemoglobin', 'LBXGH'],
       type: 'number',
       range: '3.0 - 20.0',
       unit: '%',
@@ -204,11 +259,11 @@ export const MODEL_SCHEMA_SPEC = {
       descriptionAr: 'مستوى الأنسولين في الدم'
     }
   ],
-  csvHeaderExample: 'age,bmi,systolic_bp,fasting_glucose,hba1c,smoking_status,heart_disease,outcome',
+  csvHeaderExample: 'age,bmi,systolic_bp,fasting_glucose,hba1c,outcome',
   jsonPayloadExample: {
-    datasetName: 'Multi-Cohort Clinical Diabetes Dataset',
+    datasetName: 'Multi-Cohort Clinical Lab Diabetes Dataset',
     testSplitRatio: 0.2,
-    nTrees: 140,
+    nTrees: 160,
     records: [
       {
         age: 45,
@@ -216,8 +271,6 @@ export const MODEL_SCHEMA_SPEC = {
         systolic_bp: 132,
         fasting_glucose: 145,
         hba1c: 6.8,
-        smoking_status: 'former',
-        heart_disease: 0,
         outcome: 1
       },
       {
@@ -226,8 +279,6 @@ export const MODEL_SCHEMA_SPEC = {
         systolic_bp: 114,
         fasting_glucose: 86,
         hba1c: 5.1,
-        smoking_status: 'never',
-        heart_disease: 0,
         outcome: 0
       }
     ]
@@ -409,6 +460,104 @@ export function parseCsvToRecords(csvText: string): RawTrainingRecord[] {
   return records;
 }
 
+const KNOWN_SOURCE_CATALOG: Record<string, { name: string; url: string; region: string }> = {
+  'cdc_nhanes_2011_2012_diabetes.csv': {
+    name: 'CDC NHANES 2011-2012 Official Clinical Lab Cohort (DEMO_G/BMX_G/BPX_G/GLU_G/GHB_G/DIQ_G)',
+    url: 'https://wwwn.cdc.gov/nchs/nhanes/continuousnhanes/default.aspx?BeginYear=2011',
+    region: 'United States (CDC)'
+  },
+  'cdc_nhanes_2013_2014_diabetes.csv': {
+    name: 'CDC NHANES 2013-2014 Official Clinical Lab Cohort (DEMO_H/BMX_H/BPX_H/GLU_H/GHB_H/DIQ_H)',
+    url: 'https://wwwn.cdc.gov/nchs/nhanes/continuousnhanes/default.aspx?BeginYear=2013',
+    region: 'United States (CDC)'
+  },
+  'cdc_nhanes_2015_2016_diabetes.csv': {
+    name: 'CDC NHANES 2015-2016 Official Clinical Lab Cohort (DEMO_I/BMX_I/BPX_I/GLU_I/GHB_I/DIQ_I)',
+    url: 'https://wwwn.cdc.gov/nchs/nhanes/continuousnhanes/default.aspx?BeginYear=2015',
+    region: 'United States (CDC)'
+  },
+  'cdc_nhanes_2017_2020_diabetes.csv': {
+    name: 'CDC NHANES 2017-2020 Pre-Pandemic Official Clinical Lab Cohort (P_DEMO/P_BMX/P_BPXO/P_GLU/P_GHB/P_DIQ)',
+    url: 'https://wwwn.cdc.gov/nchs/nhanes/continuousnhanes/default.aspx?Cycle=2017-2020',
+    region: 'United States (CDC)'
+  },
+  'cdc_nhanes_2021_2023_diabetes.csv': {
+    name: 'CDC NHANES 2021-2023 Official Clinical Lab Cohort (DEMO_L/BMX_L/BPXO_L/GLU_L/GHB_L/DIQ_L)',
+    url: 'https://wwwn.cdc.gov/nchs/nhanes/continuousnhanes/default.aspx?Cycle=2021-2023',
+    region: 'United States (CDC)'
+  },
+  'mendeley_iraqi_hospital_diabetes.csv': {
+    name: 'Iraqi Medical City & Al-Kindy Teaching Hospital Lab Dataset (Mendeley Data)',
+    url: 'https://data.mendeley.com/datasets/wj9rwkp9c2/1',
+    region: 'Middle East (Iraq)'
+  }
+};
+
+// Datasets excluded by default because they lack HbA1c, use non-fasting discretized EHR glucose buckets, or duplicate Pima
+const DEFAULT_EXCLUDED_CSV_FILES = new Set([
+  'kaggle_diabetes_prediction_100k.csv',
+  'frankfurt_hospital_diabetes.csv',
+  'kaggle_pima_diabetes.csv'
+]);
+
+/**
+ * Automatically discover and load all compatible real clinical CSV datasets from `data/`.
+ * Any new clinical CSV placed into `data/` (with age, bmi, outcome, and lab biomarkers)
+ * is automatically discovered, unit-standardized, and tagged with `_source`.
+ */
+export function loadClinicalDatasetsFromDataDir(options?: {
+  includeFiles?: string[];
+  excludeFiles?: string[];
+}): { records: RawTrainingRecord[]; datasetSources: DatasetSourceInfo[] } {
+  if (!fs.existsSync(DATA_DIR)) {
+    throw new Error(`Data directory not found: ${DATA_DIR}`);
+  }
+
+  const excludeSet = new Set(options?.excludeFiles ?? Array.from(DEFAULT_EXCLUDED_CSV_FILES));
+  const includeSet = options?.includeFiles ? new Set(options.includeFiles) : null;
+
+  const csvFiles = fs
+    .readdirSync(DATA_DIR)
+    .filter(f => f.toLowerCase().endsWith('.csv'))
+    .filter(f => (includeSet ? includeSet.has(f) : !excludeSet.has(f)))
+    .sort();
+
+  const allRecords: RawTrainingRecord[] = [];
+  const datasetSources: DatasetSourceInfo[] = [];
+
+  for (const file of csvFiles) {
+    const fullPath = path.resolve(DATA_DIR, file);
+    assertInsideDataDir(fullPath);
+    const csvText = fs.readFileSync(fullPath, 'utf-8');
+    const parsedRows = parseCsvToRecords(csvText);
+    if (parsedRows.length === 0) continue;
+
+    // Verify compatibility: must contain at least age, bmi, outcome, and hba1c (or explicit include)
+    const headerKeys = Object.keys(parsedRows[0]).map(k => k.trim().toLowerCase());
+    const hasHbA1c = headerKeys.some(k => ['hba1c', 'hba1c_level', 'a1c', 'glycohemoglobin', 'lbxgh'].includes(k));
+    if (!includeSet && !hasHbA1c) {
+      continue;
+    }
+
+    const catalog = KNOWN_SOURCE_CATALOG[file];
+    const sourceLabel = file;
+    for (const row of parsedRows) {
+      row._source = sourceLabel;
+      allRecords.push(row);
+    }
+
+    datasetSources.push({
+      name: catalog?.name || file.replace(/\.csv$/i, '').replace(/_/g, ' '),
+      file,
+      url: catalog?.url || `local://data/${file}`,
+      rows: parsedRows.length,
+      region: catalog?.region || 'Clinical CSV'
+    });
+  }
+
+  return { records: allRecords, datasetSources };
+}
+
 function median(values: number[], fallback: number): number {
   if (values.length === 0) return fallback;
   const sorted = [...values].sort((a, b) => a - b);
@@ -423,6 +572,8 @@ function sigmoid(z: number): number {
 }
 
 interface ParsedRow {
+  source: string;
+  seqn?: string;
   age: number;
   bmi: number;
   family_history?: number;
@@ -436,9 +587,17 @@ interface ParsedRow {
   outcome: 0 | 1;
 }
 
-function parseRawRecords(rawRecords: RawTrainingRecord[]): { parsed: ParsedRow[]; skippedRows: number } {
+function parseRawRecords(rawRecords: RawTrainingRecord[]): {
+  parsed: ParsedRow[];
+  skippedRows: number;
+  duplicatesRemoved: number;
+} {
   const parsed: ParsedRow[] = [];
   let skippedRows = 0;
+  let duplicatesRemoved = 0;
+
+  const seenSeqn = new Set<string>();
+  const seenSignatures = new Set<string>();
 
   for (const rec of rawRecords) {
     if (!rec || typeof rec !== 'object') {
@@ -446,22 +605,27 @@ function parseRawRecords(rawRecords: RawTrainingRecord[]): { parsed: ParsedRow[]
       continue;
     }
 
-    const age = parseNumber(getField(rec, ['age', 'Age', 'AGE', 'patient_age']));
-    const bmi = parseNumber(getField(rec, ['bmi', 'BMI', 'body_mass_index']));
+    const source = typeof rec._source === 'string' && rec._source.trim()
+      ? rec._source.trim()
+      : 'uploaded_dataset';
+
+    const seqnRaw = getField(rec, ['SEQN', 'seqn', 'participant_id']);
+    const seqnNum = parseNumber(seqnRaw);
+    const seqnKey = seqnNum !== undefined ? `seqn:${Math.round(seqnNum)}` : undefined;
+
+    const age = parseNumber(getField(rec, ['age', 'Age', 'AGE', 'patient_age', 'RIDAGEYR']));
+    const bmi = parseNumber(getField(rec, ['bmi', 'BMI', 'body_mass_index', 'BMXBMI']));
     const fhRaw = getField(rec, ['family_history', 'familyHistory', 'FamilyHistory', 'diabetes_pedigree', 'DiabetesPedigreeFunction']);
     const familyHistory = fhRaw !== undefined ? parseBinary(fhRaw) : undefined;
     const actRaw = getField(rec, ['physical_activity', 'physicalActivity', 'PhysicalActivity', 'activity']);
     const physicalActivity = actRaw !== undefined ? encodePhysicalActivity(actRaw) : undefined;
 
-    // Check explicit binary/categorical target columns before 3-class numeric labels
     const outcome = parseBinary(
       getField(rec, ['outcome', 'Outcome', 'diabetes', 'diabetes_status', 'CLASS', 'class', 'target', 'label'])
     );
 
     const bpHit = getFieldWithKey(rec, ['systolic_bp', 'systolicBP', 'systolic', 'Systolic', 'BloodPressure', 'blood_pressure', 'bp']);
     let systolicBP = bpHit ? parseNumber(bpHit.value) : undefined;
-    // Pima / Frankfurt Hospital "BloodPressure" column records Diastolic BP (~50-110 mmHg);
-    // map diastolic BP cleanly to clinical systolic equivalent so multi-cohort merges align
     if (
       systolicBP !== undefined &&
       bpHit &&
@@ -477,17 +641,32 @@ function parseRawRecords(rawRecords: RawTrainingRecord[]): { parsed: ParsedRow[]
       systolicBP = hypertension === 1 ? 148 : 118;
     }
 
-    const fastingGlucose = parseNumber(
-      getField(rec, ['fasting_glucose', 'fastingGlucose', 'Glucose', 'glucose', 'fpg', 'fbs', 'FBS', 'blood_glucose_level'])
-    );
-    const hba1c = parseNumber(getField(rec, ['hba1c', 'HbA1c', 'HbA1c_level', 'a1c', 'glycohemoglobin']));
+    const fgHit = getFieldWithKey(rec, [
+      'fasting_glucose',
+      'fastingGlucose',
+      'Glucose',
+      'glucose',
+      'fpg',
+      'fbs',
+      'FBS',
+      'LBXGLU',
+      'fasting_glucose_mmol',
+      'glucose_mmol',
+      'blood_glucose_level'
+    ]);
+    let fastingGlucose = fgHit ? parseNumber(fgHit.value) : undefined;
+    // Standardize mmol/L glucose columns to mg/dL automatically
+    if (fastingGlucose !== undefined && fgHit && fgHit.key.toLowerCase().includes('mmol') && fastingGlucose > 0 && fastingGlucose < 40) {
+      fastingGlucose = Number((fastingGlucose * 18.0182).toFixed(1));
+    }
+
+    const hba1c = parseNumber(getField(rec, ['hba1c', 'HbA1c', 'HbA1c_level', 'a1c', 'glycohemoglobin', 'LBXGH']));
     const insulin = parseNumber(getField(rec, ['insulin', 'Insulin', 'serum_insulin']));
     const smokingRaw = getField(rec, ['smoking_history', 'smoking_status', 'smokingStatus', 'Smoking']);
     const smokingStatus = smokingRaw !== undefined ? encodeSmokingStatus(smokingRaw) : undefined;
     const heartRaw = getField(rec, ['heart_disease', 'heartDisease', 'HeartDisease']);
     const heartDisease = heartRaw !== undefined ? parseBinary(heartRaw) : undefined;
 
-    // Age starts at 0 to support pediatric/infant profiles
     if (
       age === undefined || age < 0 || age > 120 ||
       bmi === undefined || bmi < 10 || bmi > 100 ||
@@ -497,7 +676,9 @@ function parseRawRecords(rawRecords: RawTrainingRecord[]): { parsed: ParsedRow[]
       continue;
     }
 
-    parsed.push({
+    const cleanRow: ParsedRow = {
+      source,
+      seqn: seqnKey,
       age,
       bmi,
       family_history: familyHistory,
@@ -509,7 +690,30 @@ function parseRawRecords(rawRecords: RawTrainingRecord[]): { parsed: ParsedRow[]
       smoking_status: smokingStatus,
       heart_disease: heartDisease,
       outcome
-    });
+    };
+
+    // Strict Deduplication before train/test split (prevents cross-split duplicate leakage)
+    if (seqnKey && seenSeqn.has(seqnKey)) {
+      duplicatesRemoved++;
+      continue;
+    }
+    const sig = [
+      cleanRow.age.toFixed(1),
+      cleanRow.bmi.toFixed(2),
+      cleanRow.systolic_bp !== undefined ? cleanRow.systolic_bp.toFixed(1) : 'NA',
+      cleanRow.fasting_glucose !== undefined ? cleanRow.fasting_glucose.toFixed(1) : 'NA',
+      cleanRow.hba1c !== undefined ? cleanRow.hba1c.toFixed(2) : 'NA',
+      cleanRow.outcome
+    ].join('|');
+
+    if (seenSignatures.has(sig)) {
+      duplicatesRemoved++;
+      continue;
+    }
+
+    if (seqnKey) seenSeqn.add(seqnKey);
+    seenSignatures.add(sig);
+    parsed.push(cleanRow);
   }
 
   // Fallback global diastolic -> systolic check for single-cohort datasets using lowercase "bp"/"blood_pressure"
@@ -523,7 +727,51 @@ function parseRawRecords(rawRecords: RawTrainingRecord[]): { parsed: ParsedRow[]
     }
   }
 
-  return { parsed, skippedRows };
+  return { parsed, skippedRows, duplicatesRemoved };
+}
+
+/**
+ * Medically grounded engineered features computed strictly AFTER fit-only median imputation.
+ * Identical logic is executed both during training and live inference.
+ */
+export type EngineeredFeatureName =
+  | 'bmi_x_age'
+  | 'hba1c_fpg_ratio'
+  | 'glycemic_load_index'
+  | 'cardiometabolic_index';
+
+const CANDIDATE_ENGINEERED_FEATURES: EngineeredFeatureName[] = [
+  'bmi_x_age',
+  'hba1c_fpg_ratio',
+  'glycemic_load_index',
+  'cardiometabolic_index'
+];
+
+export function computeEngineeredFeatureValue(
+  fname: string,
+  baseValues: Record<string, number>
+): number {
+  const age = baseValues.age ?? 40;
+  const bmi = baseValues.bmi ?? 26;
+  const systolicBp = baseValues.systolic_bp ?? 120;
+  const fastingGlucose = baseValues.fasting_glucose ?? 100;
+  const hba1c = baseValues.hba1c ?? 5.7;
+
+  switch (fname) {
+    case 'bmi_x_age':
+      return Number((bmi * age).toFixed(3));
+    case 'hba1c_fpg_ratio':
+      // Ratio of chronic HbA1c (%) to fasting-glucose-equivalent (FPG / 28.7)
+      return Number((hba1c / Math.max(1.0, fastingGlucose / 28.7)).toFixed(4));
+    case 'glycemic_load_index':
+      // Combined fasting + 3-month chronic glycemic burden
+      return Number(((fastingGlucose / 100) * hba1c).toFixed(4));
+    case 'cardiometabolic_index':
+      // Combined obesity + systolic hypertension load
+      return Number(((bmi / 25) * (systolicBp / 120)).toFixed(4));
+    default:
+      return baseValues[fname] ?? 0;
+  }
 }
 
 function computeRocAuc(yTrue: number[], yScores: number[]): number {
@@ -558,6 +806,42 @@ function computeRocAuc(yTrue: number[], yScores: number[]): number {
   return Math.round(auc * 10000) / 10000;
 }
 
+function evaluatePredictions(
+  yTrue: number[],
+  yProbs: number[],
+  threshold: number
+): {
+  accuracy: number;
+  precision: number;
+  recall: number;
+  f1Score: number;
+  rocAuc: number;
+  tn: number;
+  fp: number;
+  fn: number;
+  tp: number;
+} {
+  let tn = 0;
+  let fp = 0;
+  let fn = 0;
+  let tp = 0;
+  for (let i = 0; i < yTrue.length; i++) {
+    const actual = yTrue[i];
+    const pred = yProbs[i] >= threshold ? 1 : 0;
+    if (actual === 0 && pred === 0) tn++;
+    else if (actual === 0 && pred === 1) fp++;
+    else if (actual === 1 && pred === 0) fn++;
+    else tp++;
+  }
+  const total = Math.max(1, yTrue.length);
+  const accuracy = (tp + tn) / total;
+  const precision = tp + fp > 0 ? tp / (tp + fp) : 0;
+  const recall = tp + fn > 0 ? tp / (tp + fn) : 0;
+  const f1Score = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
+  const rocAuc = computeRocAuc(yTrue, yProbs);
+  return { accuracy, precision, recall, f1Score, rocAuc, tn, fp, fn, tp };
+}
+
 // =========================================================================
 // Histogram-Based Second-Order Newton-Raphson GBDT (XGBoost / LightGBM Style)
 // =========================================================================
@@ -566,7 +850,7 @@ const MISSING_BIN = 255;
 const MAX_BINS = 128;
 
 interface FeatureBinning {
-  thresholds: number[]; // thresholds[b] is upper bound of bin b (split threshold between bin b and b+1)
+  thresholds: number[];
   nBins: number;
 }
 
@@ -587,7 +871,6 @@ function buildFeatureBinning(
     }
     vals.sort((a, b) => a - b);
 
-    // Collect distinct split thresholds (exact if <= MAX_BINS unique values, otherwise quantile edges)
     const uniqueVals: number[] = [];
     for (let i = 0; i < vals.length; i++) {
       if (i === 0 || vals[i] !== vals[i - 1]) uniqueVals.push(vals[i]);
@@ -613,7 +896,6 @@ function buildFeatureBinning(
     const nBins = thresholds.length + 1;
     binnings.push({ thresholds, nBins });
 
-    // Pre-bin entire dataset X[:, f] into compact Uint8Array for O(N) histogram scanning
     const colBins = new Uint8Array(nTotal);
     for (let r = 0; r < nTotal; r++) {
       const v = X[r][f];
@@ -621,7 +903,6 @@ function buildFeatureBinning(
         colBins[r] = MISSING_BIN;
         continue;
       }
-      // Binary search upper bound in thresholds
       let lo = 0;
       let hi = thresholds.length;
       while (lo < hi) {
@@ -672,7 +953,6 @@ function buildGbdtTree(
 
   const parentScore = (totalG * totalG) / (totalH + l2Lambda);
 
-  // Select candidate feature subset (column subsampling)
   const candidateFeatures: number[] = [];
   for (let f = 0; f < nFeatures; f++) {
     if (colsampleRatio >= 0.999 || rng() <= colsampleRatio) {
@@ -731,7 +1011,6 @@ function buildGbdtTree(
       const rightH = nonMissH - leftH;
       const rightC = nonMissC - leftC;
 
-      // Evaluate Direction A: missing values go RIGHT (defaultLeft = false)
       const rGA = rightG + missG;
       const rHA = rightH + missH;
       const rCA = rightC + missC;
@@ -746,7 +1025,6 @@ function buildGbdtTree(
         }
       }
 
-      // Evaluate Direction B: missing values go LEFT (defaultLeft = true)
       if (missC > 0) {
         const lGB = leftG + missG;
         const lHB = leftH + missH;
@@ -871,176 +1149,82 @@ function predictTree(node: TreeNode, features: number[]): number {
   return curr.prob ?? 0.5;
 }
 
-/**
- * Train an XGBoost-style Regularized Gradient Boosted Decision Tree (GBDT) classifier
- * with Second-Order Newton-Raphson Binomial Log-Loss optimization, native missing-value
- * split routing, stochastic row/column subsampling, early stopping, and validation
- * threshold calibration.
- */
-export function trainGradientBoostedModel(options: {
-  records: RawTrainingRecord[];
-  datasetName?: string;
-  datasetSourceUrl?: string;
-  datasetSources?: DatasetSourceInfo[];
-  nTrees?: number;
-  maxDepth?: number;
-  learningRate?: number;
-  l2Lambda?: number;
-  subsample?: number;
-  testSplitRatio?: number;
-}): { artifact: TrainedModelArtifact; skippedRows: number } {
-  const rawRecords = options.records;
-  if (!Array.isArray(rawRecords) || rawRecords.length === 0) {
-    throw new Error('Training records array is empty.');
-  }
-  if (rawRecords.length > 250000) {
-    throw new Error('Dataset exceeds 250,000 rows limit per training request.');
-  }
+interface FitGbdtResult {
+  trees: TreeNode[];
+  gainAcc: number[];
+  baseLogOdds: number;
+  decisionThreshold: number;
+  valLoss: number;
+  valRocAuc: number;
+  valF1: number;
+  valRecall: number;
+  valAccuracy: number;
+  valObjective: number;
+  minSamplesLeaf: number;
+}
 
-  const { parsed, skippedRows } = parseRawRecords(rawRecords);
+function fitSingleGbdtConfig(params: {
+  X: number[][];
+  y: number[];
+  fitIndices: number[];
+  valIndices: number[];
+  binnings: FeatureBinning[];
+  binnedX: Uint8Array[];
+  nFeatures: number;
+  maxTrees: number;
+  maxDepth: number;
+  learningRate: number;
+  l2Lambda: number;
+  subsample: number;
+  colsampleRatio: number;
+  minSamplesLeaf: number;
+  minChildWeight: number;
+  minSplitGain: number;
+  seed: number;
+}): FitGbdtResult {
+  const {
+    X,
+    y,
+    fitIndices,
+    valIndices,
+    binnings,
+    binnedX,
+    nFeatures,
+    maxTrees,
+    maxDepth,
+    learningRate,
+    l2Lambda,
+    subsample,
+    colsampleRatio,
+    minSamplesLeaf,
+    minChildWeight,
+    minSplitGain,
+    seed
+  } = params;
 
-  if (parsed.length < 20) {
-    throw new Error(
-      `Not enough valid samples for training. Found ${parsed.length} valid rows (skipped ${skippedRows}); minimum required is 20 rows with age, bmi, and outcome (0/1).`
-    );
-  }
+  const rng = createRng(seed);
 
-  const posIndices: number[] = [];
-  const negIndices: number[] = [];
-  parsed.forEach((row, idx) => {
-    if (row.outcome === 1) posIndices.push(idx);
-    else negIndices.push(idx);
-  });
-
-  if (posIndices.length < 3 || negIndices.length < 3) {
-    throw new Error(
-      `Dataset must contain both classes (outcome=0 and outcome=1) with at least 3 samples each. Found positive=${posIndices.length}, negative=${negIndices.length}.`
-    );
-  }
-
-  // Select informative clinical features present in >= 50% of samples with non-zero variance
-  // (prevents cohort-exclusive sparse columns from acting as hospital-ID proxies in multi-cohort merges)
-  const candidateFeatureOrder = [
-    'age',
-    'bmi',
-    'family_history',
-    'physical_activity',
-    'systolic_bp',
-    'fasting_glucose',
-    'hba1c',
-    'insulin',
-    'smoking_status',
-    'heart_disease'
-  ] as const;
-
-  type CandidateFeature = (typeof candidateFeatureOrder)[number];
-  const featureNames: CandidateFeature[] = [];
-  for (const fname of candidateFeatureOrder) {
-    const presentVals = parsed
-      .map(r => r[fname])
-      .filter((v): v is number => v !== undefined);
-    if (presentVals.length < parsed.length * 0.5 && fname !== 'age' && fname !== 'bmi') continue;
-    let minV = Infinity;
-    let maxV = -Infinity;
-    for (let i = 0; i < presentVals.length; i++) {
-      if (presentVals[i] < minV) minV = presentVals[i];
-      if (presentVals[i] > maxV) maxV = presentVals[i];
-    }
-    if (maxV > minV || fname === 'age' || fname === 'bmi') {
-      featureNames.push(fname);
-    }
-  }
-
-  const featureMedians: Record<string, number> = {
-    age: median(parsed.map(r => r.age), 40),
-    bmi: median(parsed.map(r => r.bmi), 26),
-    family_history: 0,
-    physical_activity: 1,
-    systolic_bp: median(parsed.map(r => r.systolic_bp).filter((v): v is number => v !== undefined), 120),
-    fasting_glucose: median(parsed.map(r => r.fasting_glucose).filter((v): v is number => v !== undefined), 100),
-    hba1c: median(parsed.map(r => r.hba1c).filter((v): v is number => v !== undefined), 5.7),
-    insulin: median(parsed.map(r => r.insulin).filter((v): v is number => v !== undefined), 80),
-    smoking_status: 0,
-    heart_disease: 0
-  };
-
-  // Preserve NaN for genuinely missing optional lab columns so XGBoost-style native missing routing learns optimal direction
-  const X: number[][] = parsed.map(row =>
-    featureNames.map(fname => {
-      const v = row[fname];
-      return v !== undefined && Number.isFinite(v) ? v : Number.NaN;
-    })
-  );
-  const y: number[] = parsed.map(r => r.outcome);
-
-  const rng = createRng(202604);
-  const shuffle = (arr: number[]) => {
-    const copy = [...arr];
-    for (let i = copy.length - 1; i > 0; i--) {
-      const j = Math.floor(rng() * (i + 1));
-      [copy[i], copy[j]] = [copy[j], copy[i]];
-    }
-    return copy;
-  };
-
-  // Stratified 80% Train-Dev / 20% Untouched Held-Out Test
-  const testSplitRatio = Math.min(0.4, Math.max(0.1, options.testSplitRatio ?? 0.2));
-  const shufPos = shuffle(posIndices);
-  const shufNeg = shuffle(negIndices);
-
-  const posTestCount = Math.max(1, Math.round(shufPos.length * testSplitRatio));
-  const negTestCount = Math.max(1, Math.round(shufNeg.length * testSplitRatio));
-
-  const testIndices = [...shufPos.slice(0, posTestCount), ...shufNeg.slice(0, negTestCount)];
-  const trainDevPos = shufPos.slice(posTestCount);
-  const trainDevNeg = shufNeg.slice(negTestCount);
-
-  // Carve 10% Validation from Train-Dev strictly for early stopping & threshold tuning (zero test leakage)
-  const valRatio = parsed.length >= 200 ? 0.1 : 0.15;
-  const posValCount = Math.max(1, Math.round(trainDevPos.length * valRatio));
-  const negValCount = Math.max(1, Math.round(trainDevNeg.length * valRatio));
-
-  const valIndices = [...trainDevPos.slice(0, posValCount), ...trainDevNeg.slice(0, negValCount)];
-  const fitIndices = [...trainDevPos.slice(posValCount), ...trainDevNeg.slice(negValCount)];
-  const allTrainDevCount = fitIndices.length + valIndices.length;
-
-  const isLargeDataset = fitIndices.length >= 10000;
-  const maxTrees = Math.min(250, Math.max(20, Math.round(options.nTrees ?? (isLargeDataset ? 160 : 100))));
-  const maxDepth = Math.min(8, Math.max(3, Math.round(options.maxDepth ?? (isLargeDataset ? 6 : 4))));
-  const learningRate = Math.min(0.3, Math.max(0.02, options.learningRate ?? (isLargeDataset ? 0.08 : 0.06)));
-  const l2Lambda = Math.max(0.5, options.l2Lambda ?? (isLargeDataset ? 3.0 : 2.0));
-  const subsample = Math.min(1.0, Math.max(0.6, options.subsample ?? 0.85));
-  const colsampleRatio = isLargeDataset ? 0.85 : 0.85;
-  const minSamplesLeaf = isLargeDataset
-    ? Math.max(15, Math.min(50, Math.floor(fitIndices.length * 0.0003)))
-    : Math.max(2, Math.min(10, Math.floor(fitIndices.length * 0.015)));
-  const minChildWeight = isLargeDataset ? 4.0 : 1.0;
-  const minSplitGain = isLargeDataset ? 0.05 : 0.01;
-
-  // Build quantile histograms strictly from fitIndices (no val/test leakage)
-  const { binnings, binnedX } = buildFeatureBinning(X, fitIndices, featureNames.length);
-
-  // Compute initial log-odds prior from fitIndices
+  // Initial log-odds prior strictly from fitIndices
   let fitPos = 0;
   for (let i = 0; i < fitIndices.length; i++) fitPos += y[fitIndices[i]];
   const prior = Math.min(0.99, Math.max(0.01, fitPos / Math.max(1, fitIndices.length)));
   const baseLogOdds = Math.round(Math.log(prior / (1 - prior)) * 100000) / 100000;
 
-  const rawMargins = new Float64Array(parsed.length);
+  const rawMargins = new Float64Array(X.length);
   rawMargins.fill(baseLogOdds);
 
-  const grad = new Float64Array(parsed.length);
-  const hess = new Float64Array(parsed.length);
+  const grad = new Float64Array(X.length);
+  const hess = new Float64Array(X.length);
 
   const trees: TreeNode[] = [];
-  const gainAcc = new Array(featureNames.length).fill(0);
+  const gainAcc = new Array(nFeatures).fill(0);
+  const perRoundGains: number[][] = [];
 
   let bestValLoss = Infinity;
   let bestIteration = 0;
   const earlyStoppingRounds = 25;
 
   for (let m = 0; m < maxTrees; m++) {
-    // Compute exact 1st & 2nd derivatives of Binomial Log-Loss on fitIndices
     for (let i = 0; i < fitIndices.length; i++) {
       const idx = fitIndices[i];
       const p = sigmoid(rawMargins[idx]);
@@ -1048,7 +1232,6 @@ export function trainGradientBoostedModel(options: {
       hess[idx] = Math.max(p * (1 - p), 1e-6);
     }
 
-    // Stochastic row subsampling without replacement
     const roundIndices: number[] = [];
     for (let i = 0; i < fitIndices.length; i++) {
       if (subsample >= 0.999 || rng() <= subsample) {
@@ -1057,6 +1240,7 @@ export function trainGradientBoostedModel(options: {
     }
     const activeIndices = roundIndices.length >= minSamplesLeaf * 2 ? roundIndices : fitIndices;
 
+    const roundGain = new Array(nFeatures).fill(0);
     const tree = buildGbdtTree(
       binnedX,
       binnings,
@@ -1070,13 +1254,13 @@ export function trainGradientBoostedModel(options: {
       l2Lambda,
       minSplitGain,
       colsampleRatio,
-      featureNames.length,
+      nFeatures,
       rng,
-      gainAcc
+      roundGain
     );
     trees.push(tree);
+    perRoundGains.push(roundGain);
 
-    // Update margins on fitIndices and valIndices
     for (let i = 0; i < fitIndices.length; i++) {
       const idx = fitIndices[i];
       rawMargins[idx] += learningRate * predictGbdtTree(tree, X[idx]);
@@ -1100,50 +1284,423 @@ export function trainGradientBoostedModel(options: {
     }
   }
 
-  // Trim ensemble to the exact best validation iteration
-  const finalTrees = bestIteration > 0 ? trees.slice(0, bestIteration) : trees;
+  const finalCount = bestIteration > 0 ? bestIteration : trees.length;
+  const finalTrees = trees.slice(0, finalCount);
+  for (let m = 0; m < finalCount; m++) {
+    for (let f = 0; f < nFeatures; f++) {
+      gainAcc[f] += perRoundGains[m][f];
+    }
+  }
 
-  // Calibrate decision threshold strictly on validation split (optimizing Accuracy + F1 balance)
+  // Calibrate decision threshold strictly on validation split (maximizing F1 + Recall + Accuracy, penalizing FN)
+  const yValTrue = valIndices.map(idx => y[idx]);
   const valProbs = valIndices.map(idx => {
     let score = baseLogOdds;
     for (const t of finalTrees) score += learningRate * predictGbdtTree(t, X[idx]);
     return sigmoid(score);
   });
 
+  const valRocAuc = computeRocAuc(yValTrue, valProbs);
+
   let bestThreshold = 0.5;
-  let bestValObjective = -1;
-  for (let th = 0.30; th <= 0.70; th += 0.02) {
-    let vTp = 0;
-    let vTn = 0;
-    let vFp = 0;
-    let vFn = 0;
-    for (let i = 0; i < valIndices.length; i++) {
-      const actual = y[valIndices[i]];
-      const pred = valProbs[i] >= th ? 1 : 0;
-      if (actual === 1 && pred === 1) vTp++;
-      else if (actual === 0 && pred === 0) vTn++;
-      else if (actual === 0 && pred === 1) vFp++;
-      else vFn++;
-    }
-    const vAcc = (vTp + vTn) / Math.max(1, valIndices.length);
-    const vPrec = vTp + vFp > 0 ? vTp / (vTp + vFp) : 0;
-    const vRec = vTp + vFn > 0 ? vTp / (vTp + vFn) : 0;
-    const vF1 = vPrec + vRec > 0 ? (2 * vPrec * vRec) / (vPrec + vRec) : 0;
-    // Joint objective favoring high accuracy AND high F1-score simultaneously
-    const obj = 0.65 * vAcc + 0.35 * vF1;
-    if (obj > bestValObjective) {
-      bestValObjective = obj;
-      bestThreshold = Math.round(th * 100) / 100;
+  let bestThScore = -1;
+  let bestValEval = evaluatePredictions(yValTrue, valProbs, 0.5);
+
+  for (let th = 0.25; th <= 0.7501; th += 0.01) {
+    const roundedTh = Math.round(th * 100) / 100;
+    const ev = evaluatePredictions(yValTrue, valProbs, roundedTh);
+    // Favor high F1, high Recall (fewer False Negatives), and strong Accuracy simultaneously
+    const thScore = 0.50 * ev.f1Score + 0.30 * ev.accuracy + 0.20 * ev.recall;
+    if (thScore > bestThScore) {
+      bestThScore = thScore;
+      bestThreshold = roundedTh;
+      bestValEval = ev;
     }
   }
 
-  // Evaluate ONCE on completely unseen held-out 20% test set
-  let tn = 0;
-  let fp = 0;
-  let fn = 0;
-  let tp = 0;
+  // Overall model selection objective on Validation: ROC-AUC + F1 + Recall (with slight log-loss tie-breaker)
+  const valObjective =
+    0.45 * valRocAuc +
+    0.35 * bestValEval.f1Score +
+    0.15 * bestValEval.recall +
+    0.05 * bestValEval.accuracy -
+    0.02 * bestValLoss;
+
+  return {
+    trees: finalTrees,
+    gainAcc,
+    baseLogOdds,
+    decisionThreshold: bestThreshold,
+    valLoss: Math.round(bestValLoss * 100000) / 100000,
+    valRocAuc,
+    valF1: Math.round(bestValEval.f1Score * 10000) / 10000,
+    valRecall: Math.round(bestValEval.recall * 10000) / 10000,
+    valAccuracy: Math.round(bestValEval.accuracy * 10000) / 10000,
+    valObjective: Math.round(valObjective * 100000) / 100000,
+    minSamplesLeaf
+  };
+}
+
+/**
+ * Train an XGBoost-style Regularized Gradient Boosted Decision Tree (GBDT) classifier
+ * with:
+ *   1. Deduplication & unit normalization
+ *   2. Stratified (source, outcome) 80/20 Train-Dev/Test + 90/10 Fit/Validation split BEFORE any preprocessing
+ *   3. Zero-leakage Fit-Only Median Imputation (eliminating missingness/source leakage)
+ *   4. Validation-gated Medical Feature Engineering
+ *   5. Systematic Validation Hyperparameter & Threshold Tuning
+ *   6. Single untouched Held-Out Test Evaluation + Per-Source Breakdown
+ */
+export function trainGradientBoostedModel(options: {
+  records: RawTrainingRecord[];
+  datasetName?: string;
+  datasetSourceUrl?: string;
+  datasetSources?: DatasetSourceInfo[];
+  nTrees?: number;
+  maxDepth?: number;
+  learningRate?: number;
+  l2Lambda?: number;
+  subsample?: number;
+  testSplitRatio?: number;
+  tuneHyperparameters?: boolean;
+  enableFeatureEngineering?: boolean;
+  saveToDisk?: boolean;
+}): { artifact: TrainedModelArtifact; skippedRows: number; duplicatesRemoved: number } {
+  const rawRecords = options.records;
+  if (!Array.isArray(rawRecords) || rawRecords.length === 0) {
+    throw new Error('Training records array is empty.');
+  }
+  if (rawRecords.length > 250000) {
+    throw new Error('Dataset exceeds 250,000 rows limit per training request.');
+  }
+
+  // 1. Clean, unify units, and deduplicate BEFORE splitting
+  const { parsed, skippedRows, duplicatesRemoved } = parseRawRecords(rawRecords);
+
+  if (parsed.length < 20) {
+    throw new Error(
+      `Not enough valid samples for training. Found ${parsed.length} valid rows (skipped ${skippedRows}, duplicates ${duplicatesRemoved}); minimum required is 20 rows with age, bmi, and outcome (0/1).`
+    );
+  }
+
+  let totalPosCount = 0;
+  let totalNegCount = 0;
+  for (const row of parsed) {
+    if (row.outcome === 1) totalPosCount++;
+    else totalNegCount++;
+  }
+
+  if (totalPosCount < 3 || totalNegCount < 3) {
+    throw new Error(
+      `Dataset must contain both classes (outcome=0 and outcome=1) with at least 3 samples each. Found positive=${totalPosCount}, negative=${totalNegCount}.`
+    );
+  }
+
+  // 2. Stratified Split by (source, outcome) BEFORE ANY imputation, feature engineering, or binning
+  const rng = createRng(202604);
+  const shuffle = (arr: number[]) => {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
+
+  const strata = new Map<string, number[]>();
+  parsed.forEach((row, idx) => {
+    const key = `${row.source}::${row.outcome}`;
+    const list = strata.get(key) || [];
+    list.push(idx);
+    strata.set(key, list);
+  });
+
+  const testSplitRatio = Math.min(0.4, Math.max(0.1, options.testSplitRatio ?? 0.2));
+  const valRatio = parsed.length >= 200 ? 0.1 : 0.15;
+
+  const testIndices: number[] = [];
+  const valIndices: number[] = [];
+  const fitIndices: number[] = [];
+
+  for (const key of Array.from(strata.keys()).sort()) {
+    const shuf = shuffle(strata.get(key)!);
+    const nStratum = shuf.length;
+    const nTest = nStratum >= 5 ? Math.max(1, Math.round(nStratum * testSplitRatio)) : 0;
+    const testPart = shuf.slice(0, nTest);
+    const trainDevPart = shuf.slice(nTest);
+    const nVal = trainDevPart.length >= 5 ? Math.max(1, Math.round(trainDevPart.length * valRatio)) : 0;
+    const valPart = trainDevPart.slice(0, nVal);
+    const fitPart = trainDevPart.slice(nVal);
+
+    testIndices.push(...testPart);
+    valIndices.push(...valPart);
+    fitIndices.push(...fitPart);
+  }
+
+  const allTrainDevCount = fitIndices.length + valIndices.length;
+
+  // 3. Select base clinical features strictly using fitIndices (>= 50% present & non-zero variance)
+  const candidateFeatureOrder = [
+    'age',
+    'bmi',
+    'family_history',
+    'physical_activity',
+    'systolic_bp',
+    'fasting_glucose',
+    'hba1c',
+    'insulin',
+    'smoking_status',
+    'heart_disease'
+  ] as const;
+
+  type CandidateFeature = (typeof candidateFeatureOrder)[number];
+  const baseFeatureNames: CandidateFeature[] = [];
+  for (const fname of candidateFeatureOrder) {
+    const presentFitVals: number[] = [];
+    for (const idx of fitIndices) {
+      const v = parsed[idx][fname];
+      if (v !== undefined && Number.isFinite(v)) presentFitVals.push(v);
+    }
+    if (presentFitVals.length < fitIndices.length * 0.5 && fname !== 'age' && fname !== 'bmi') continue;
+    let minV = Infinity;
+    let maxV = -Infinity;
+    for (let i = 0; i < presentFitVals.length; i++) {
+      if (presentFitVals[i] < minV) minV = presentFitVals[i];
+      if (presentFitVals[i] > maxV) maxV = presentFitVals[i];
+    }
+    if (maxV > minV || fname === 'age' || fname === 'bmi') {
+      baseFeatureNames.push(fname);
+    }
+  }
+
+  // 4. ZERO-LEAKAGE FIT-ONLY MEDIAN IMPUTATION
+  // Compute medians strictly on fitIndices ONLY, then apply to fit, val, and test identically
+  const fitValsFor = (fname: CandidateFeature): number[] => {
+    const out: number[] = [];
+    for (const idx of fitIndices) {
+      const v = parsed[idx][fname];
+      if (v !== undefined && Number.isFinite(v)) out.push(v);
+    }
+    return out;
+  };
+
+  const featureMedians: Record<string, number> = {
+    age: median(fitValsFor('age'), 40),
+    bmi: median(fitValsFor('bmi'), 26),
+    family_history: 0,
+    physical_activity: 1,
+    systolic_bp: median(fitValsFor('systolic_bp'), 120),
+    fasting_glucose: median(fitValsFor('fasting_glucose'), 100),
+    hba1c: median(fitValsFor('hba1c'), 5.7),
+    insulin: median(fitValsFor('insulin'), 80),
+    smoking_status: 0,
+    heart_disease: 0
+  };
+
+  // Build imputed base rows (no NaN / MISSING_BIN = 255 source leakage!)
+  const imputedBaseRows: Record<string, number>[] = parsed.map(row => {
+    const obj: Record<string, number> = {};
+    for (const fname of candidateFeatureOrder) {
+      const v = row[fname];
+      obj[fname] = v !== undefined && Number.isFinite(v) ? v : featureMedians[fname];
+    }
+    return obj;
+  });
+
+  const y: number[] = parsed.map(r => r.outcome);
+
+  const buildMatrix = (featureList: string[]): number[][] =>
+    imputedBaseRows.map(baseObj =>
+      featureList.map(fname =>
+        fname in baseObj ? baseObj[fname] : computeEngineeredFeatureValue(fname, baseObj)
+      )
+    );
+
+  const isLargeDataset = fitIndices.length >= 8000;
+  const baseMinSamplesLeaf = isLargeDataset
+    ? Math.max(12, Math.min(30, Math.floor(fitIndices.length * 0.0015)))
+    : Math.max(4, Math.min(12, Math.floor(fitIndices.length * 0.01)));
+  const minChildWeight = isLargeDataset ? 2.0 : 1.0;
+  const minSplitGain = isLargeDataset ? 0.02 : 0.01;
+  const colsampleRatio = 0.85;
+
+  // 5. Validation-Guided Feature Engineering (Forward Selection strictly on valIndices)
+  const enableFE = options.enableFeatureEngineering ?? true;
+  const selectedEngineeredFeatures: string[] = [];
+  const feTrials: EngineeredFeatureTrial[] = [];
+
+  const canComputeEng = (ef: EngineeredFeatureName): boolean => {
+    if (ef === 'bmi_x_age') return baseFeatureNames.includes('bmi') && baseFeatureNames.includes('age');
+    if (ef === 'hba1c_fpg_ratio') return baseFeatureNames.includes('hba1c') && baseFeatureNames.includes('fasting_glucose');
+    if (ef === 'glycemic_load_index') return baseFeatureNames.includes('hba1c') && baseFeatureNames.includes('fasting_glucose');
+    if (ef === 'cardiometabolic_index') return baseFeatureNames.includes('bmi') && baseFeatureNames.includes('systolic_bp');
+    return false;
+  };
+
+  if (enableFE && valIndices.length >= 20) {
+    // Evaluate baseline baseFeatureNames on Validation
+    const baseX = buildMatrix([...baseFeatureNames]);
+    const baseBin = buildFeatureBinning(baseX, fitIndices, baseFeatureNames.length);
+    const baselineFit = fitSingleGbdtConfig({
+      X: baseX,
+      y,
+      fitIndices,
+      valIndices,
+      binnings: baseBin.binnings,
+      binnedX: baseBin.binnedX,
+      nFeatures: baseFeatureNames.length,
+      maxTrees: 160,
+      maxDepth: 5,
+      learningRate: 0.06,
+      l2Lambda: 2.0,
+      subsample: 0.85,
+      colsampleRatio,
+      minSamplesLeaf: baseMinSamplesLeaf,
+      minChildWeight,
+      minSplitGain,
+      seed: 202604
+    });
+
+    let currentBestObj = baselineFit.valObjective;
+    let currentFeatures: string[] = [...baseFeatureNames];
+
+    for (const candidate of CANDIDATE_ENGINEERED_FEATURES) {
+      if (!canComputeEng(candidate)) continue;
+      const trialFeatures = [...currentFeatures, candidate];
+      const trialX = buildMatrix(trialFeatures);
+      const trialBin = buildFeatureBinning(trialX, fitIndices, trialFeatures.length);
+      const trialFit = fitSingleGbdtConfig({
+        X: trialX,
+        y,
+        fitIndices,
+        valIndices,
+        binnings: trialBin.binnings,
+        binnedX: trialBin.binnedX,
+        nFeatures: trialFeatures.length,
+        maxTrees: 160,
+        maxDepth: 5,
+        learningRate: 0.06,
+        l2Lambda: 2.0,
+        subsample: 0.85,
+        colsampleRatio,
+        minSamplesLeaf: baseMinSamplesLeaf,
+        minChildWeight,
+        minSplitGain,
+        seed: 202604
+      });
+
+      const delta = Math.round((trialFit.valObjective - currentBestObj) * 100000) / 100000;
+      const improved = trialFit.valObjective > currentBestObj + 1e-4;
+      feTrials.push({
+        feature: candidate,
+        kept: improved,
+        valRocAuc: trialFit.valRocAuc,
+        valF1: trialFit.valF1,
+        deltaValObjective: delta
+      });
+
+      if (improved) {
+        currentBestObj = trialFit.valObjective;
+        currentFeatures = trialFeatures;
+        selectedEngineeredFeatures.push(candidate);
+      }
+    }
+  }
+
+  const featureNames: string[] = [...baseFeatureNames, ...selectedEngineeredFeatures];
+  const X = buildMatrix(featureNames);
+  const { binnings, binnedX } = buildFeatureBinning(X, fitIndices, featureNames.length);
+
+  // 6. Systematic Hyperparameter Tuning strictly on Validation Set
+  const doTuning = options.tuneHyperparameters ?? (options.maxDepth === undefined && options.learningRate === undefined);
+
+  const searchGrid: Array<{
+    maxDepth: number;
+    learningRate: number;
+    l2Lambda: number;
+    subsample: number;
+    maxTrees: number;
+  }> = doTuning
+    ? [
+        { maxDepth: 3, learningRate: 0.06, l2Lambda: 2.0, subsample: 0.85, maxTrees: 220 },
+        { maxDepth: 4, learningRate: 0.05, l2Lambda: 2.0, subsample: 0.85, maxTrees: 220 },
+        { maxDepth: 4, learningRate: 0.06, l2Lambda: 3.0, subsample: 0.80, maxTrees: 220 },
+        { maxDepth: 5, learningRate: 0.04, l2Lambda: 2.0, subsample: 0.85, maxTrees: 240 },
+        { maxDepth: 5, learningRate: 0.06, l2Lambda: 2.5, subsample: 0.85, maxTrees: 220 },
+        { maxDepth: 5, learningRate: 0.08, l2Lambda: 4.0, subsample: 0.90, maxTrees: 200 },
+        { maxDepth: 6, learningRate: 0.04, l2Lambda: 3.0, subsample: 0.85, maxTrees: 240 },
+        { maxDepth: 6, learningRate: 0.06, l2Lambda: 4.0, subsample: 0.80, maxTrees: 220 }
+      ]
+    : [
+        {
+          maxDepth: Math.min(8, Math.max(3, Math.round(options.maxDepth ?? 5))),
+          learningRate: Math.min(0.3, Math.max(0.02, options.learningRate ?? 0.06)),
+          l2Lambda: Math.max(0.5, options.l2Lambda ?? 2.5),
+          subsample: Math.min(1.0, Math.max(0.6, options.subsample ?? 0.85)),
+          maxTrees: Math.min(250, Math.max(20, Math.round(options.nTrees ?? 200)))
+        }
+      ];
+
+  let winningFit: FitGbdtResult | null = null;
+  let winningConfig = searchGrid[0];
+  let winningSummary: TuningCandidateSummary | null = null;
+
+  for (const cfg of searchGrid) {
+    const res = fitSingleGbdtConfig({
+      X,
+      y,
+      fitIndices,
+      valIndices,
+      binnings,
+      binnedX,
+      nFeatures: featureNames.length,
+      maxTrees: cfg.maxTrees,
+      maxDepth: cfg.maxDepth,
+      learningRate: cfg.learningRate,
+      l2Lambda: cfg.l2Lambda,
+      subsample: cfg.subsample,
+      colsampleRatio,
+      minSamplesLeaf: baseMinSamplesLeaf,
+      minChildWeight,
+      minSplitGain,
+      seed: 202604
+    });
+
+    const summary: TuningCandidateSummary = {
+      maxDepth: cfg.maxDepth,
+      learningRate: cfg.learningRate,
+      l2Lambda: cfg.l2Lambda,
+      subsample: cfg.subsample,
+      nTrees: res.trees.length,
+      decisionThreshold: res.decisionThreshold,
+      valLoss: res.valLoss,
+      valRocAuc: res.valRocAuc,
+      valF1: res.valF1,
+      valRecall: res.valRecall,
+      valAccuracy: res.valAccuracy,
+      valObjective: res.valObjective
+    };
+
+    if (!winningFit || res.valObjective > winningFit.valObjective) {
+      winningFit = res;
+      winningConfig = cfg;
+      winningSummary = summary;
+    }
+  }
+
+  const finalFit = winningFit!;
+  const finalTrees = finalFit.trees;
+  const bestThreshold = finalFit.decisionThreshold;
+  const baseLogOdds = finalFit.baseLogOdds;
+  const learningRate = winningConfig.learningRate;
+  const maxDepth = winningConfig.maxDepth;
+  const l2Lambda = winningConfig.l2Lambda;
+  const subsample = winningConfig.subsample;
+
+  // 7. Evaluate ONCE on completely untouched Held-Out 20% Test Set (Overall + Per-Source)
   const yTestTrue: number[] = [];
   const yTestProbs: number[] = [];
+  const perSourceBuckets = new Map<string, { yTrue: number[]; yProbs: number[] }>();
 
   for (const idx of testIndices) {
     const rowX = X[idx];
@@ -1152,64 +1709,101 @@ export function trainGradientBoostedModel(options: {
       score += learningRate * predictGbdtTree(tree, rowX);
     }
     const prob = sigmoid(score);
-    const pred = prob >= bestThreshold ? 1 : 0;
     const actual = y[idx];
+    const src = parsed[idx].source;
 
     yTestTrue.push(actual);
     yTestProbs.push(prob);
 
-    if (actual === 0 && pred === 0) tn++;
-    else if (actual === 0 && pred === 1) fp++;
-    else if (actual === 1 && pred === 0) fn++;
-    else if (actual === 1 && pred === 1) tp++;
+    const bucket = perSourceBuckets.get(src) || { yTrue: [], yProbs: [] };
+    bucket.yTrue.push(actual);
+    bucket.yProbs.push(prob);
+    perSourceBuckets.set(src, bucket);
   }
 
-  const totalTest = testIndices.length;
-  const accuracy = totalTest > 0 ? (tp + tn) / totalTest : 0;
-  const precision = tp + fp > 0 ? tp / (tp + fp) : 0;
-  const recall = tp + fn > 0 ? tp / (tp + fn) : 0;
-  const f1Score = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
-  const rocAuc = computeRocAuc(yTestTrue, yTestProbs);
+  const overallTest = evaluatePredictions(yTestTrue, yTestProbs, bestThreshold);
 
-  const totalGain = gainAcc.reduce((a, b) => a + b, 0) || 1;
+  const perSourceMetrics: PerSourceMetrics[] = Array.from(perSourceBuckets.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([source, bucket]) => {
+      const ev = evaluatePredictions(bucket.yTrue, bucket.yProbs, bestThreshold);
+      const nPos = bucket.yTrue.filter(v => v === 1).length;
+      return {
+        source,
+        nTestSamples: bucket.yTrue.length,
+        nPositive: nPos,
+        nNegative: bucket.yTrue.length - nPos,
+        accuracy: Math.round(ev.accuracy * 10000) / 10000,
+        precision: Math.round(ev.precision * 10000) / 10000,
+        recall: Math.round(ev.recall * 10000) / 10000,
+        f1Score: Math.round(ev.f1Score * 10000) / 10000,
+        rocAuc: ev.rocAuc,
+        confusionMatrix: [
+          [ev.tn, ev.fp],
+          [ev.fn, ev.tp]
+        ]
+      };
+    });
+
+  const totalGain = finalFit.gainAcc.reduce((a, b) => a + b, 0) || 1;
   const featureImportances: Record<string, number> = {};
   featureNames.forEach((fname, i) => {
-    featureImportances[fname] = Math.round((gainAcc[i] / totalGain) * 1000) / 1000;
+    featureImportances[fname] = Math.round((finalFit.gainAcc[i] / totalGain) * 1000) / 1000;
   });
 
   const artifact: TrainedModelArtifact = {
     modelVersion: `GBDT-XGBoost v${new Date().toISOString().slice(0, 10)} (${finalTrees.length} boosted trees, depth ${maxDepth})`,
     modelType: 'gbdt',
-    algorithm: 'Histogram Gradient Boosted Decision Trees (XGBoost-Style 2nd-Order Newton Log-Loss)',
-    datasetName: (options.datasetName || 'Multi-Cohort Clinical Diabetes Dataset').slice(0, 160),
+    algorithm: 'Histogram Gradient Boosted Decision Trees (XGBoost-Style 2nd-Order Newton Log-Loss, Fit-Only Imputation)',
+    datasetName: (options.datasetName || 'Multi-Cohort Clinical Lab Fusion').slice(0, 180),
     datasetSourceUrl: options.datasetSourceUrl,
     datasetSources: options.datasetSources,
     trainedAt: new Date().toISOString(),
+    baseFeatureNames: [...baseFeatureNames],
+    engineeredFeatureNames: [...selectedEngineeredFeatures],
     featureNames,
     featureMedians,
     featureImportances,
     baseLogOdds,
     learningRate,
     decisionThreshold: bestThreshold,
+    preprocessing: {
+      deduplication: true,
+      duplicatesRemoved,
+      imputationStrategy: 'fit_only_median',
+      stratifiedBySourceAndOutcome: true,
+      oversamplingUsed: false,
+      syntheticDataUsed: false
+    },
+    featureEngineeringSummary: feTrials,
+    tuningSummary: winningSummary
+      ? {
+          trialsEvaluated: searchGrid.length,
+          bestCandidate: winningSummary
+        }
+      : undefined,
     metrics: {
-      accuracy: Math.round(accuracy * 10000) / 10000,
-      precision: Math.round(precision * 10000) / 10000,
-      recall: Math.round(recall * 10000) / 10000,
-      f1Score: Math.round(f1Score * 10000) / 10000,
-      rocAuc,
+      accuracy: Math.round(overallTest.accuracy * 10000) / 10000,
+      precision: Math.round(overallTest.precision * 10000) / 10000,
+      recall: Math.round(overallTest.recall * 10000) / 10000,
+      f1Score: Math.round(overallTest.f1Score * 10000) / 10000,
+      rocAuc: overallTest.rocAuc,
       nTotalSamples: parsed.length,
       nTrainSamples: allTrainDevCount,
+      nFitSamples: fitIndices.length,
+      nValSamples: valIndices.length,
       nTestSamples: testIndices.length,
-      positiveRate: Math.round((posIndices.length / parsed.length) * 1000) / 1000,
+      positiveRate: Math.round((totalPosCount / parsed.length) * 1000) / 1000,
       confusionMatrix: [
-        [tn, fp],
-        [fn, tp]
-      ]
+        [overallTest.tn, overallTest.fp],
+        [overallTest.fn, overallTest.tp]
+      ],
+      perSource: perSourceMetrics
     },
     hyperparameters: {
       nTrees: finalTrees.length,
       maxDepth,
-      minSamplesLeaf,
+      minSamplesLeaf: finalFit.minSamplesLeaf,
       testSplitRatio,
       learningRate,
       l2Lambda,
@@ -1218,8 +1812,10 @@ export function trainGradientBoostedModel(options: {
     trees: finalTrees
   };
 
-  saveModelArtifact(artifact);
-  return { artifact, skippedRows };
+  if (options.saveToDisk !== false) {
+    saveModelArtifact(artifact);
+  }
+  return { artifact, skippedRows, duplicatesRemoved };
 }
 
 /**
@@ -1234,7 +1830,11 @@ export function trainRandomForestModel(options: {
   maxDepth?: number;
   testSplitRatio?: number;
 }): { artifact: TrainedModelArtifact; skippedRows: number } {
-  return trainGradientBoostedModel(options);
+  const { artifact, skippedRows } = trainGradientBoostedModel({
+    ...options,
+    tuneHyperparameters: false
+  });
+  return { artifact, skippedRows };
 }
 
 export function saveModelArtifact(artifact: TrainedModelArtifact): void {
@@ -1315,7 +1915,7 @@ export function computeClinicalCalibrationScore(input: PredictFeaturesInput): nu
     if (hba1c >= 6.5) {
       score = Math.max(score, 0.78 + Math.min(0.18, (hba1c - 6.5) * 0.06));
     } else if (hba1c >= 5.7) {
-      score = Math.max(score, 0.40 + ((hba1c - 5.7) / 0.8) * 0.22);
+      score = Math.max(score, 0.38 + ((hba1c - 5.7) / 0.8) * 0.20);
     }
   }
 
@@ -1328,6 +1928,9 @@ export function predictWithTrainedModel(
 ): {
   probability: number;
   riskCategory: 'low' | 'moderate' | 'high';
+  clinicalStatus: 'normal' | 'prediabetic' | 'diabetic';
+  clinicalAlertAr?: string;
+  clinicalAlertEn?: string;
   modelVersion: string;
   predictionMode: 'trained_model';
 } {
@@ -1336,47 +1939,60 @@ export function predictWithTrainedModel(
   const smokingNum = input.smokingStatus !== undefined ? encodeSmokingStatus(input.smokingStatus) : undefined;
   const heartNum = input.heartDisease !== undefined ? (input.heartDisease ? 1 : 0) : undefined;
 
-  const featureMap: Record<string, number | undefined> = {
-    age: input.age,
-    bmi: input.bmi,
+  const fg = typeof input.fastingGlucose === 'number' && Number.isFinite(input.fastingGlucose)
+    ? input.fastingGlucose
+    : undefined;
+  const a1c = typeof input.hba1c === 'number' && Number.isFinite(input.hba1c)
+    ? input.hba1c
+    : undefined;
+
+  // Resolve base features using exact fit-only medians + ADAG physiological cross-estimation when one lab is omitted
+  const resolvedBase: Record<string, number> = {
+    age: Number.isFinite(input.age) ? input.age : (artifact.featureMedians.age ?? 40),
+    bmi: Number.isFinite(input.bmi) ? input.bmi : (artifact.featureMedians.bmi ?? 26),
     family_history: familyHistoryNum,
     physical_activity: activityNum,
-    systolic_bp: input.systolicBP,
-    fasting_glucose: input.fastingGlucose,
-    hba1c: input.hba1c,
-    insulin: input.insulin,
-    smoking_status: smokingNum,
-    heart_disease: heartNum
+    systolic_bp:
+      typeof input.systolicBP === 'number' && Number.isFinite(input.systolicBP)
+        ? input.systolicBP
+        : (artifact.featureMedians.systolic_bp ?? 120),
+    fasting_glucose:
+      fg !== undefined
+        ? fg
+        : a1c !== undefined && a1c >= 3.5
+          ? Math.min(450, Math.max(60, Math.round(28.7 * a1c - 46.7)))
+          : (artifact.featureMedians.fasting_glucose ?? 100),
+    hba1c:
+      a1c !== undefined
+        ? a1c
+        : fg !== undefined && fg >= 50
+          ? Math.min(14, Math.max(4.2, Math.round(((fg + 46.7) / 28.7) * 10) / 10))
+          : (artifact.featureMedians.hba1c ?? 5.7),
+    insulin:
+      typeof input.insulin === 'number' && Number.isFinite(input.insulin)
+        ? input.insulin
+        : (artifact.featureMedians.insulin ?? 80),
+    smoking_status: smokingNum ?? (artifact.featureMedians.smoking_status ?? 0),
+    heart_disease: heartNum ?? (artifact.featureMedians.heart_disease ?? 0)
   };
 
   let modelProb = 0.5;
 
   if (artifact.modelType === 'gbdt') {
-    // Use clinical median fallback for unprovided optional labs so missingness never triggers cohort bias
-    const vector = artifact.featureNames.map(fname => {
-      const v = featureMap[fname];
-      if (v !== undefined && Number.isFinite(v)) return v;
-      // If glucose is provided without HbA1c, estimate physiological HbA1c via ADAG formula (Nathan et al., ADA)
-      if (fname === 'hba1c' && typeof input.fastingGlucose === 'number' && Number.isFinite(input.fastingGlucose) && input.fastingGlucose >= 50) {
-        return Math.min(14, Math.max(4.2, Math.round(((input.fastingGlucose + 46.7) / 28.7) * 10) / 10));
-      }
-      if (fname === 'fasting_glucose' && typeof input.hba1c === 'number' && Number.isFinite(input.hba1c) && input.hba1c >= 3.5) {
-        return Math.min(450, Math.max(60, Math.round(28.7 * input.hba1c - 46.7)));
-      }
-      return artifact.featureMedians[fname] ?? Number.NaN;
-    });
+    const vector = artifact.featureNames.map(fname =>
+      fname in resolvedBase ? resolvedBase[fname] : computeEngineeredFeatureValue(fname, resolvedBase)
+    );
 
     let score = artifact.baseLogOdds ?? 0;
-    const lr = artifact.learningRate ?? 0.08;
+    const lr = artifact.learningRate ?? 0.06;
     for (const tree of artifact.trees) {
       score += lr * predictGbdtTree(tree, vector);
     }
     modelProb = sigmoid(score);
   } else {
-    const vector = artifact.featureNames.map(fname => {
-      const v = featureMap[fname];
-      return v !== undefined && Number.isFinite(v) ? v : (artifact.featureMedians[fname] ?? 0);
-    });
+    const vector = artifact.featureNames.map(fname =>
+      fname in resolvedBase ? resolvedBase[fname] : computeEngineeredFeatureValue(fname, resolvedBase)
+    );
 
     let sum = 0;
     for (const tree of artifact.trees) {
@@ -1390,14 +2006,12 @@ export function predictWithTrainedModel(
   // Blend trained GBDT probability (70%) with ADA clinical calibration (30%)
   let combined = 0.70 * modelProb + 0.30 * clinicalProb;
 
-  const fg = typeof input.fastingGlucose === 'number' && Number.isFinite(input.fastingGlucose)
-    ? input.fastingGlucose
-    : undefined;
-  const a1c = typeof input.hba1c === 'number' && Number.isFinite(input.hba1c)
-    ? input.hba1c
-    : undefined;
+  const isDiabeticByLab = (fg !== undefined && fg >= 126) || (a1c !== undefined && a1c >= 6.5);
+  const isPrediabeticByLab =
+    !isDiabeticByLab &&
+    ((fg !== undefined && fg >= 100 && fg < 126) || (a1c !== undefined && a1c >= 5.7 && a1c < 6.5));
 
-  // Enforce strict ADA clinical safety guardrails
+  // Enforce strict ADA clinical safety guardrails (Diabetic & Pre-diabetic ranges)
   if (fg !== undefined && fg > 0) {
     if (fg >= 350) {
       combined = Math.max(combined, 0.98);
@@ -1408,8 +2022,11 @@ export function predictWithTrainedModel(
     } else if (fg >= 126) {
       combined = Math.max(combined, 0.68 + ((fg - 126) / 74) * 0.18);
     } else if (fg >= 100) {
+      // Pre-diabetic fasting glucose (100–125 mg/dL): guaranteed Moderate Risk (never Low)
       combined = Math.max(combined, 0.36 + ((fg - 100) / 26) * 0.22);
     } else if (
+      !isPrediabeticByLab &&
+      !isDiabeticByLab &&
       fg >= 70 && fg < 100 &&
       input.bmi < 25 &&
       input.age < 35 &&
@@ -1423,18 +2040,42 @@ export function predictWithTrainedModel(
   if (a1c !== undefined && a1c >= 6.5) {
     combined = Math.max(combined, 0.78 + Math.min(0.18, (a1c - 6.5) * 0.06));
   } else if (a1c !== undefined && a1c >= 5.7) {
-    combined = Math.max(combined, 0.40);
+    // Pre-diabetic HbA1c (5.7%–6.4%): guaranteed Moderate Risk (never Low)
+    combined = Math.max(combined, 0.38 + ((a1c - 5.7) / 0.8) * 0.20);
   }
 
   const probability = Math.min(0.98, Math.max(0.03, Math.round(combined * 100) / 100));
 
   let riskCategory: 'low' | 'moderate' | 'high' = 'low';
   if (probability >= 0.6) riskCategory = 'high';
-  else if (probability >= 0.3) riskCategory = 'moderate';
+  else if (probability >= 0.3 || isPrediabeticByLab) riskCategory = 'moderate';
+
+  let clinicalStatus: 'normal' | 'prediabetic' | 'diabetic' = 'normal';
+  let clinicalAlertAr: string | undefined;
+  let clinicalAlertEn: string | undefined;
+
+  if (isDiabeticByLab || riskCategory === 'high') {
+    clinicalStatus = 'diabetic';
+    if (isDiabeticByLab) {
+      clinicalAlertAr =
+        'تنبيه سريري (ADA): القيم المعملية تقع في نطاق مؤشر السكري (سكر صائم ≥ 126 mg/dL أو تراكمي HbA1c ≥ 6.5%). يُرجى مراجعة الطبيب لتأكيد التشخيص.';
+      clinicalAlertEn =
+        'ADA Clinical Alert: Lab markers fall in the diabetic threshold (FPG ≥ 126 mg/dL or HbA1c ≥ 6.5%). Consult a physician for clinical confirmation.';
+    }
+  } else if (isPrediabeticByLab) {
+    clinicalStatus = 'prediabetic';
+    clinicalAlertAr =
+      'تنبيه ما قبل السكري (Pre-diabetic — خطورة متوسطة): القيم المدخلة تقع في نطاق ما قبل السكري وفقاً لمعايير جمعية السكري الأمريكية (ADA: سكر صائم 100–125 mg/dL أو تراكمي HbA1c بين 5.7% و 6.4%). التدخل الغذائي والرياضي المبكر يقلل خطر التطور للسكري بشكل كبير.';
+    clinicalAlertEn =
+      'ADA Pre-Diabetes Alert (Moderate Risk): Values fall in the Pre-diabetic range (FPG 100–125 mg/dL or HbA1c 5.7%–6.4%). Early lifestyle intervention significantly lowers progression risk.';
+  }
 
   return {
     probability,
     riskCategory,
+    clinicalStatus,
+    clinicalAlertAr,
+    clinicalAlertEn,
     modelVersion: artifact.modelVersion,
     predictionMode: 'trained_model'
   };
