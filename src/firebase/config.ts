@@ -75,3 +75,6 @@ export async function testFirestoreConnection(): Promise<boolean> {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.warn('[Firebase] Client is offline or database initializing.');
     }
+return false;
+  }
+}
