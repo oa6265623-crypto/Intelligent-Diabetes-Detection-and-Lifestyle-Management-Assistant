@@ -3753,7 +3753,58 @@ app.delete('/api/ml/model', requireMlAdminAuth, (_req, res) => {
     });
   }
 });
+// API: Gemini Bilingual Diabetes Assistant
+app.post('/api/assistant/chat', async (req, res) => {
+  try {
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      return res.status(503).json({ success: false, error: 'GEMINI_API_KEY is not configured' });
+    }
 
+    const { message, language = 'ar', history = [] } = req.body || {};
+    if (!message || typeof message !== 'string') {
+      return res.status(400).json({ success: false, error: 'Message is required' });
+    }
+
+    const isAr = language === 'ar';
+    const systemPrompt = isAr
+      ? 'أنت مساعد ذكي لتطبيق GlucoSense AI لمتابعة السكري ونمط الحياة الصحي. أجب باللغة العربية بأسلوب واضح ومختصر ودقيق علمياً، ولا تشخّص أو تصف أدوية، وذكّر المستخدم بمراجعة الطبيب في الحالات الطارئة.'
+      : 'You are the GlucoSense AI assistant for diabetes tracking and healthy lifestyle guidance. Reply concisely and accurately in English without diagnosing or prescribing medication, and advise consulting a doctor for emergencies.';
+
+    const contents = [
+      ...history.slice(-6).map((m: any) => ({
+        role: m.sender === 'user' ? 'user' : 'model',
+        parts: [{ text: String(m.content || '') }]
+      })),
+      { role: 'user', parts: [{ text: message }] }
+    ];
+
+    const geminiRes = await fetch(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents
+        })
+      }
+    );
+
+    const data: any = await geminiRes.json();
+    const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    if (!geminiRes.ok || !reply) {
+      return res.status(502).json({ success: false, error: data?.error?.message || 'Gemini API failed' });
+    }
+
+    res.json({ success: true, reply });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error?.message || 'Assistant error' });
+  }
+});
 // Vite Middleware for Development / Static for Production
 async function startServer() {
   if (process.env.NODE_ENV === 'production') {
